@@ -56,6 +56,17 @@ With `DEMO_SEED=true` (set in `.env.example`) the API starts with a fictional co
 
 Tests: `npm test && npm run test:e2e` in `backend/`, `flutter test` in `app/`.
 
+## Try it on a Mac (no Flutter needed)
+
+`tools/mac-demo/build-kit.sh <dir>` builds `kiosque-demo-mac.zip`: the API, the web app and a
+browser **GAB screen** (`tools/gab-screen/gab.html`, signed like a real machine) served by one
+local server. On the Mac, install Node.js 22+, unzip, right-click `start.command` > Open. The app
+opens at http://localhost:3000/ and the GAB screen at http://localhost:3000/gab.html
+(demo PIN 582417). `WEB_DIR` is what makes the API serve the web build; leave it unset in production.
+
+A five-page manga-style story of how the app works is in `docs/manga/` (source and renderer:
+`docs/manga/source/`, `tools/demo/render-manga.mjs`).
+
 ## API (v1)
 
 | Method | Path | Purpose |

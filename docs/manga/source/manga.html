@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Bangers; src: url(fonts/bangers.woff2); }
+@font-face { font-family: Comic; src: url(fonts/comic400.woff2); font-weight: 400; }
+@font-face { font-family: Comic; src: url(fonts/comic700.woff2); font-weight: 700; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #888; }
+.page { width: 1200px; height: 1700px; background: #fff; position: relative; margin: 0 0 40px; overflow: hidden; }
+.panel { position: absolute; border: 6px solid #111; background: #fff; overflow: hidden; }
+.bg-speed { background: repeating-conic-gradient(from 0deg at var(--cx,50%) var(--cy,50%), #fff 0deg 3deg, #111 3deg 3.6deg, #fff 3.6deg 7deg); }
+.bg-speed::before { content:''; position:absolute; inset:0; background: radial-gradient(circle at var(--cx,50%) var(--cy,50%), #fff 0 32%, transparent 60%); }
+.bg-tone { background-color:#fff; background-image: radial-gradient(#111 1.3px, transparent 1.6px); background-size: 9px 9px; }
+.bg-tone2 { background-color:#fff; background-image: radial-gradient(#111 2.2px, transparent 2.6px); background-size: 10px 10px; }
+.bg-lines { background: repeating-linear-gradient(90deg, #fff 0 22px, #111 22px 24px, #fff 24px 60px, #111 60px 61px); }
+.bg-lines::before { content:''; position:absolute; inset:0; background: linear-gradient(180deg, #fff 0 15%, transparent 35% 65%, #fff 85%); }
+.bg-teal { background: linear-gradient(160deg, #0b3c4a, #0e5a6e 55%, #15768c); }
+.bg-night { background-color:#1c1c1c; background-image: radial-gradient(#444 1.2px, transparent 1.5px); background-size: 8px 8px; }
+.abs { position: absolute; }
+.bubble { position:absolute; background:#fff; border:3.5px solid #111; border-radius: 50% / 46%; padding: 22px 26px; font-family: Comic; font-weight: 700; font-size: 25px; line-height: 1.18; text-align:center; color:#111; z-index: 5; }
+.bubble.rect { border-radius: 26px; }
+.bubble::after, .bubble::before { content:''; position:absolute; width:0; height:0; border-style: solid; }
+.bubble.t-bl::before { left: 32%; bottom: -27px; border-width: 30px 13px 0 13px; border-color: #111 transparent transparent transparent; }
+.bubble.t-bl::after { left: calc(32% + 4.5px); bottom: -17px; border-width: 23px 8.5px 0 8.5px; border-color: #fff transparent transparent transparent; }
+.bubble.t-br::before { right: 32%; bottom: -27px; border-width: 30px 13px 0 13px; border-color: #111 transparent transparent transparent; }
+.bubble.t-br::after { right: calc(32% + 4.5px); bottom: -17px; border-width: 23px 8.5px 0 8.5px; border-color: #fff transparent transparent transparent; }
+.bubble.t-tl::before { left: 32%; top: -27px; border-width: 0 13px 30px 13px; border-color: transparent transparent #111 transparent; }
+.bubble.t-tl::after { left: calc(32% + 4.5px); top: -17px; border-width: 0 8.5px 23px 8.5px; border-color: transparent transparent #fff transparent; }
+.bubble.t-tr::before { right: 32%; top: -27px; border-width: 0 13px 30px 13px; border-color: transparent transparent #111 transparent; }
+.bubble.t-tr::after { right: calc(32% + 4.5px); top: -17px; border-width: 0 8.5px 23px 8.5px; border-color: transparent transparent #fff transparent; }
+.bubble.shout { border-radius: 8px; border-width: 5px; box-shadow: 6px 6px 0 #111; font-size: 28px; }
+.bubble.think { border-style: dashed; font-weight: 400; font-style: italic; }
+.cap { position:absolute; background:#fffbe6; border:3px solid #111; padding: 10px 14px; font-family: Comic; font-weight:700; font-size: 21px; line-height:1.2; color:#111; z-index:6; box-shadow: 4px 4px 0 #111; }
+.cap.dark { background:#111; color:#fff; box-shadow: 4px 4px 0 #0e5a6e; }
+.sfx { position:absolute; font-family: Bangers; color:#fff; -webkit-text-stroke: 3px #111; paint-order: stroke fill; letter-spacing: 2px; z-index: 7; text-shadow: 5px 5px 0 #111; line-height: 1; }
+.sfx.teal { color: #2ad1b0; }
+.sfx.amber { color: #ffb020; }
+.phone { position:absolute; border: 9px solid #111; border-radius: 30px; background:#111; overflow:hidden; box-shadow: 8px 8px 0 rgba(0,0,0,.85); z-index: 4; }
+.phone img { display:block; width:100%; border-radius: 20px; }
+.shot { position:absolute; border: 5px solid #111; border-radius: 14px; overflow:hidden; box-shadow: 8px 8px 0 rgba(0,0,0,.85); z-index: 4; background:#fff; }
+.shot img { display:block; width:100%; }
+.title { position:absolute; font-family: Bangers; color:#fff; -webkit-text-stroke: 4px #111; paint-order: stroke fill; text-shadow: 7px 7px 0 #111; z-index:7; line-height: .95; }
+.chapter { position:absolute; left: 40px; top: 26px; font-family: Bangers; font-size: 44px; letter-spacing: 2px; color:#111; z-index:8; }
+.chapter small { font-family: Comic; font-weight:700; font-size: 22px; letter-spacing: 0; margin-left: 14px; color:#0e5a6e; }
+.folio { position:absolute; bottom: 14px; right: 40px; font-family: Comic; font-weight:700; font-size: 18px; color:#555; }
+svg.ch { position:absolute; z-index: 3; overflow: visible; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <pattern id="skin" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#cfcfcf"/><circle cx="3" cy="3" r="1.45" fill="#6f6f6f"/></pattern>
+    <pattern id="skinsh" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#a9a9a9"/><circle cx="2.5" cy="2.5" r="1.5" fill="#3d3d3d"/></pattern>
+    <pattern id="cloth" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="8" height="8" fill="#0e5a6e"/><rect width="2.2" height="8" fill="#0b4555"/></pattern>
+    <pattern id="wrap" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#fff"/><circle cx="8" cy="8" r="4" fill="#111"/><circle cx="0" cy="0" r="2" fill="#111"/><circle cx="16" cy="16" r="2" fill="#111"/><circle cx="16" cy="0" r="2" fill="#111"/><circle cx="0" cy="16" r="2" fill="#111"/></pattern>
+    <pattern id="stripes" width="14" height="14" patternUnits="userSpaceOnUse"><rect width="14" height="14" fill="#fff"/><rect y="0" width="14" height="5" fill="#111"/></pattern>
+    <pattern id="metal" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#e6e6e6"/><circle cx="3" cy="3" r="1" fill="#8a8a8a"/></pattern>
+  </defs>
+</svg>
+<div id="pages"></div>
+<script>
+// ---------- characters (original designs) ----------
+const STROKE = 'stroke="#111" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"';
+function eyes(expr) {
+  const one = (cx, cy) => {
+    if (expr === 'happy') return `<path d="M${cx - 11},${cy + 3} Q${cx},${cy - 10} ${cx + 11},${cy + 3}" fill="none" stroke="#111" stroke-width="4.5" stroke-linecap="round"/>`;
+    if (expr === 'wink' && cx > 110) return `<path d="M${cx - 11},${cy} Q${cx},${cy - 8} ${cx + 11},${cy}" fill="none" stroke="#111" stroke-width="4.5" stroke-linecap="round"/>`;
+    const small = expr === 'surprised';
+    return `<ellipse cx="${cx}" cy="${cy}" rx="11.5" ry="14.5" fill="#fff" ${STROKE}/>
+      <ellipse cx="${cx}" cy="${cy + 2}" rx="${small ? 4.5 : 8.5}" ry="${small ? 5.5 : 11}" fill="#111"/>
+      <circle cx="${cx - 3}" cy="${cy - 3}" r="${small ? 1.6 : 3.4}" fill="#fff"/>
+      ${small ? '' : `<circle cx="${cx + 3.5}" cy="${cy + 6}" r="1.6" fill="#fff"/>`}
+      <path d="M${cx - 14},${cy - 10} Q${cx},${cy - 21} ${cx + 14},${cy - 11}" fill="none" stroke="#111" stroke-width="5" stroke-linecap="round"/>`;
+  };
+  const brows = {
+    determined: `<path d="M76,86 L101,94" ${STROKE} stroke-width="5"/><path d="M144,86 L119,94" ${STROKE} stroke-width="5"/>`,
+    worried: `<path d="M78,92 L100,84" ${STROKE} stroke-width="4.5"/><path d="M142,92 L120,84" ${STROKE} stroke-width="4.5"/>`,
+    surprised: `<path d="M78,80 Q90,72 102,80" fill="none" ${STROKE} stroke-width="4"/><path d="M118,80 Q130,72 142,80" fill="none" ${STROKE} stroke-width="4"/>`,
+  }[expr] ?? `<path d="M78,86 Q90,80 102,86" fill="none" ${STROKE} stroke-width="4"/><path d="M118,86 Q130,80 142,86" fill="none" ${STROKE} stroke-width="4"/>`;
+  return one(90, 108) + one(130, 108) + brows;
+}
+function mouth(expr) {
+  return {
+    happy: `<path d="M94,134 Q110,158 126,134 Z" fill="#111"/><path d="M100,140 Q110,148 120,140" fill="#e88" />`,
+    smile: `<path d="M97,137 Q110,149 123,137" fill="none" ${STROKE}/>`,
+    wink: `<path d="M95,134 Q110,154 125,134 Z" fill="#111"/>`,
+    surprised: `<ellipse cx="110" cy="141" rx="7" ry="9" fill="#111"/>`,
+    determined: `<path d="M99,139 Q110,144 121,138" fill="none" ${STROKE}/>`,
+    worried: `<path d="M98,142 Q104,136 110,142 Q116,148 122,141" fill="none" ${STROKE}/>`,
+  }[expr] ?? `<path d="M97,137 Q110,149 123,137" fill="none" ${STROKE}/>`;
+}
+const HAIR = {
+  awa: { back: `<circle cx="110" cy="34" r="27" fill="#111"/><path d="M96,22 Q110,8 124,22" fill="none" stroke="#fff" stroke-width="2"/>`,
+         front: `<path d="M58,106 Q54,42 110,40 Q166,42 162,106 Q156,74 132,66 Q112,80 82,70 Q64,80 58,106Z" fill="#111"/><path d="M80,52 Q110,44 140,52" fill="none" stroke="#fff" stroke-width="2.2"/>`,
+         extra: `<circle cx="60" cy="124" r="5" fill="#fff" ${STROKE} stroke-width="2.5"/><circle cx="160" cy="124" r="5" fill="#fff" ${STROKE} stroke-width="2.5"/>` },
+  koffi: { back: '', front: `<path d="M58,92 Q58,40 110,38 Q162,40 162,92 Q154,62 110,60 Q66,62 58,92Z" fill="#111"/><path d="M52,80 Q56,30 110,28 Q164,30 168,80 Z" fill="url(#stripes)" ${STROKE}/><path d="M150,78 Q196,78 204,92 Q172,94 148,88Z" fill="#111"/>`, extra: '' },
+  mariam: { back: `<path d="M50,96 Q40,10 110,12 Q180,10 170,96 Q160,40 110,40 Q60,40 50,96Z" fill="url(#wrap)" ${STROKE}/>`,
+            front: `<path d="M56,96 Q56,30 110,24 Q164,30 164,96 Q150,58 110,56 Q70,58 56,96Z" fill="url(#wrap)" ${STROKE}/><path d="M138,26 Q172,0 186,30 Q160,22 150,40Z" fill="url(#wrap)" ${STROKE}/>`,
+            extra: `<circle cx="60" cy="124" r="5" fill="#111"/><circle cx="160" cy="124" r="5" fill="#111"/>` },
+  kone: { back: `<path d="M56,120 Q44,38 110,36 Q176,38 164,120 L172,196 Q150,168 154,120Z" fill="#111"/><path d="M56,120 L48,196 Q68,168 64,120Z" fill="#111"/>`,
+          front: `<path d="M58,110 Q54,40 110,38 Q168,40 162,110 Q150,66 104,64 Q86,84 64,96 Q60,104 58,110Z" fill="#111"/>`,
+          extra: `<rect x="74" y="96" width="32" height="24" rx="6" fill="none" ${STROKE}/><rect x="114" y="96" width="32" height="24" rx="6" fill="none" ${STROKE}/><path d="M106,104 L114,104" ${STROKE}/>` },
+  yao: { back: '', front: `<path d="M58,96 Q56,42 110,38 Q164,42 162,96 Q156,66 132,60 Q110,70 86,60 Q64,66 58,96Z" fill="#111"/>`, extra: `<path d="M84,150 Q110,170 136,150" fill="none" stroke="#111" stroke-width="2" stroke-dasharray="2 4"/>` },
+};
+const BODY = {
+  uniform: `<path d="M24,262 Q28,192 78,176 L142,176 Q192,192 196,262Z" fill="url(#cloth)" ${STROKE}/><path d="M86,176 L110,206 L134,176" fill="#fff" ${STROKE}/><rect x="138" y="206" width="38" height="20" rx="3" fill="#fff" ${STROKE} stroke-width="2.5"/><text class="badge" x="157" y="220" font-family="Bangers" font-size="12" text-anchor="middle" fill="#0e5a6e">KIOSQUE</text>`,
+  tee: `<path d="M24,262 Q28,192 78,176 L142,176 Q192,192 196,262Z" fill="#fff" ${STROKE}/><path d="M92,176 Q110,192 128,176" fill="none" ${STROKE}/><path d="M40,226 L180,226" stroke="#111" stroke-width="10"/>`,
+  boubou: `<path d="M20,262 Q26,190 78,176 L142,176 Q194,190 200,262Z" fill="url(#wrap)" ${STROKE}/><path d="M88,176 Q110,200 132,176" fill="#fff" ${STROKE}/>`,
+  blazer: `<path d="M24,262 Q28,192 78,176 L142,176 Q192,192 196,262Z" fill="#111" ${STROKE}/><path d="M88,176 L110,236 L132,176Z" fill="#fff" ${STROKE}/><path d="M88,176 L100,214 L84,206Z M132,176 L120,214 L136,206Z" fill="#333"/>`,
+};
+const WHO = { awa: ['awa', 'uniform'], koffi: ['koffi', 'tee'], mariam: ['mariam', 'boubou'], kone: ['kone', 'blazer'], yao: ['yao', 'uniform'] };
+function bust(who, expr = 'smile', { x = 0, y = 0, h = 300, flip = false, sweat = false, blush = false, phone = false } = {}) {
+  const [hair, body] = WHO[who];
+  const H = HAIR[hair];
+  const w = h * 220 / 262;
+  const extraPhone = phone ? `<g transform="translate(150,150) rotate(-12)"><rect x="0" y="0" width="44" height="78" rx="8" fill="#111"/><rect x="5" y="7" width="34" height="58" rx="3" fill="#2ad1b0"/><path d="M-6,60 Q8,44 22,62 L18,92 L-10,92Z" fill="url(#skin)" ${STROKE}/></g>` : '';
+  return `<svg class="ch" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px" viewBox="0 0 220 262">
+    <g ${flip ? 'transform="translate(220,0) scale(-1,1)"' : ''}>
+      ${H.back}
+      ${flip ? BODY[body].replace('<text class="badge"', '<text class="badge" transform="translate(314,0) scale(-1,1)"') : BODY[body]}
+      <rect x="96" y="150" width="28" height="30" fill="url(#skinsh)" ${STROKE}/>
+      <ellipse cx="110" cy="106" rx="51" ry="58" fill="url(#skin)" ${STROKE}/>
+      <path d="M62,128 Q70,160 110,166 Q150,160 158,128 Q150,150 110,156 Q70,150 62,128Z" fill="url(#skinsh)"/>
+      ${H.front}
+      ${eyes(expr)}
+      <path d="M110,116 L105,127 L113,128" fill="none" stroke="#111" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      ${mouth(expr)}
+      ${blush || expr === 'happy' ? `<path d="M70,128 l8,-6 M76,130 l8,-6 M136,128 l8,-6 M142,130 l8,-6" stroke="#111" stroke-width="2.4"/>` : ''}
+      ${sweat ? `<path d="M168,70 Q178,90 170,100 Q160,96 168,70Z" fill="#fff" ${STROKE} stroke-width="2.5"/>` : ''}
+      ${H.extra}
+      ${extraPhone}
+    </g></svg>`;
+}
+// The GAB as a friendly machine (its screen is its face).
+function gab(expr = 'smile', { x = 0, y = 0, h = 360, notes = false } = {}) {
+  const w = h * 220 / 320;
+  const face = {
+    smile: `<ellipse cx="88" cy="88" rx="10" ry="14" fill="#fff"/><ellipse cx="132" cy="88" rx="10" ry="14" fill="#fff"/><path d="M92,112 Q110,126 128,112" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/>`,
+    happy: `<path d="M76,92 Q88,76 100,92" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/><path d="M120,92 Q132,76 144,92" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/><path d="M90,108 Q110,132 130,108Z" fill="#fff"/>`,
+    stop: `<path d="M78,80 L98,92 M142,80 L122,92" stroke="#fff" stroke-width="6" stroke-linecap="round"/><ellipse cx="88" cy="98" rx="8" ry="9" fill="#fff"/><ellipse cx="132" cy="98" rx="8" ry="9" fill="#fff"/><path d="M94,120 L126,120" stroke="#fff" stroke-width="6" stroke-linecap="round"/>`,
+    sick: `<path d="M80,84 l16,16 M96,84 l-16,16 M124,84 l16,16 M140,84 l-16,16" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M92,122 Q101,112 110,122 Q119,132 128,122" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/>`,
+  }[expr];
+  return `<svg class="ch" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px" viewBox="0 0 220 320">
+    <rect x="18" y="14" width="184" height="300" rx="22" fill="url(#metal)" ${STROKE} stroke-width="4"/>
+    <rect x="18" y="14" width="184" height="30" rx="14" fill="#0e5a6e" ${STROKE} stroke-width="4"/>
+    <text x="110" y="36" font-family="Bangers" font-size="20" text-anchor="middle" fill="#fff" letter-spacing="2">GAB</text>
+    <rect x="40" y="56" width="140" height="92" rx="10" fill="#0e5a6e" ${STROKE} stroke-width="4"/>
+    ${face}
+    ${[0, 1, 2].map((r) => [0, 1, 2].map((c) => `<rect x="${62 + c * 34}" y="${166 + r * 22}" width="26" height="15" rx="4" fill="#fff" ${STROKE} stroke-width="2.4"/>`).join('')).join('')}
+    <rect x="46" y="244" width="128" height="14" rx="5" fill="#111"/>
+    ${notes ? `<g transform="translate(64,236) rotate(-8)"><rect width="92" height="40" rx="3" fill="#fff" ${STROKE} stroke-width="2.6"/><circle cx="46" cy="20" r="9" fill="none" ${STROKE} stroke-width="2.4"/><text x="12" y="16" font-family="Bangers" font-size="11">10 000</text></g>` : ''}
+    <rect x="70" y="276" width="80" height="10" rx="4" fill="#111"/>
+  </svg>`;
+}
+function van(x, y, w) {
+  return `<svg class="ch" style="left:${x}px;top:${y}px;width:${w}px;height:${w * 0.55}px" viewBox="0 0 300 165">
+    <rect x="10" y="30" width="190" height="100" rx="10" fill="url(#metal)" ${STROKE} stroke-width="4"/>
+    <path d="M200,60 L250,60 L288,98 L288,130 L200,130Z" fill="#fff" ${STROKE} stroke-width="4"/>
+    <path d="M212,70 L246,70 L272,98 L212,98Z" fill="#9ad" ${STROKE}/>
+    <rect x="24" y="52" width="160" height="34" fill="#0e5a6e"/><text x="104" y="76" font-family="Bangers" font-size="18" text-anchor="middle" fill="#fff" letter-spacing="1">TRANSPORT DE FONDS</text>
+    <circle cx="70" cy="134" r="22" fill="#111"/><circle cx="70" cy="134" r="9" fill="#ccc"/><circle cx="240" cy="134" r="22" fill="#111"/><circle cx="240" cy="134" r="9" fill="#ccc"/>
+    <path d="M-40,70 L0,70 M-60,96 L4,96 M-30,118 L6,118" stroke="#111" stroke-width="5" stroke-linecap="round"/>
+  </svg>`;
+}
+
+// ---------- page helpers ----------
+const P = (x, y, w, h, bg, inner, extra = '') => `<div class="panel ${bg}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;${extra}">${inner}</div>`;
+const B = (text, x, y, w, cls = 't-bl') => `<div class="bubble ${cls}" style="left:${x}px;top:${y}px;width:${w}px">${text}</div>`;
+const C = (text, x, y, w, cls = '') => `<div class="cap ${cls}" style="left:${x}px;top:${y}px;width:${w}px">${text}</div>`;
+const S = (text, x, y, size, rot = -8, cls = '') => `<div class="sfx ${cls}" style="left:${x}px;top:${y}px;font-size:${size}px;transform:rotate(${rot}deg)">${text}</div>`;
+const PH = (src, x, y, w, rot = 0, crop = 0) => `<div class="phone" style="left:${x}px;top:${y}px;width:${w}px;transform:rotate(${rot}deg);${crop ? `height:${crop}px` : ''}"><img src="img/${src}"></div>`;
+const SH = (src, x, y, w, rot = 0) => `<div class="shot" style="left:${x}px;top:${y}px;width:${w}px;transform:rotate(${rot}deg)"><img src="img/${src}"></div>`;
+const head = (n, t, sub) => `<div class="chapter">${t}<small>${sub}</small></div><div class="folio">Kiosque Express · demo story · ${n}/5</div>`;
+
+const pages = [];
+
+// ===== Page 1: a morning at Plateau =====
+pages.push(`
+  ${P(40, 90, 1120, 420, 'bg-speed', `
+    <div class="title" style="left:330px;top:50px;font-size:118px;transform:rotate(-3deg)">KIOSQUE<br>EXPRESS</div>
+    <div class="cap dark" style="left:340px;top:310px;width:440px;font-size:24px">Mobile money in Abidjan, without touching cash</div>
+    ${bust('awa', 'wink', { x: 40, y: 90, h: 330 })}
+    ${gab('happy', { x: 860, y: 50, h: 360 })}
+    ${S('BIP!', 800, 40, 60, 10, 'teal')}
+  `, '--cx:52%;--cy:45%')}
+  ${P(40, 528, 550, 580, 'bg-tone', `
+    ${C('Abidjan, 7:30 AM. Awa opens the Plateau point of sale.', 18, 18, 330)}
+    ${PH('01-login.png', 300, 90, 220, 4, 470)}
+    ${bust('awa', 'determined', { x: -10, y: 300, h: 300 })}
+    ${B('My own 6-digit PIN. Nobody else knows it.', 20, 140, 260, 't-bl rect')}
+  `)}
+  ${P(608, 528, 552, 580, 'plain', `
+    ${PH('02-agent-home.png', 20, 30, 250, -3, 540)}
+    ${B('The GAB is in service. Today the machine handles the notes!', 290, 60, 240, 't-bl')}
+    ${bust('awa', 'happy', { x: 290, y: 300, h: 290 })}
+    ${S('OK!', 440, 250, 54, 12, 'teal')}
+  `)}
+  ${P(40, 1126, 1120, 530, 'bg-lines', `
+    ${C('A customer arrives.', 20, 20, 240)}
+    ${bust('koffi', 'smile', { x: 60, y: 210, h: 330, flip: true, phone: true })}
+    ${B('Good morning! I want to put 50,000 F on my Orange Money.', 300, 70, 330, 't-bl')}
+    ${bust('awa', 'smile', { x: 790, y: 200, h: 340, flip: true })}
+    ${B('Easy. I give you a code, the GAB takes your notes.', 470, 250, 300, 't-br')}
+    ${C('Where the GAB works, the agent never takes the customer\'s notes.', 690, 26, 400, 'dark')}
+  `)}
+  ${head(1, 'CHAPTER 1', 'A morning at Plateau')}
+`);
+
+// ===== Page 2: the deposit =====
+pages.push(`
+  ${P(40, 90, 560, 640, 'plain', `
+    ${PH('06-deposit-code.png', 250, 30, 270, 3, 560)}
+    ${bust('awa', 'smile', { x: -20, y: 340, h: 300 })}
+    ${B('Your code: valid 15 minutes, once, and only on this GAB.', 18, 70, 250, 't-br rect')}
+  `)}
+  ${P(618, 90, 542, 640, 'bg-tone', `
+    ${SH('g-insert.png', 170, 40, 350, -2)}
+    ${bust('koffi', 'determined', { x: 10, y: 330, h: 300 })}
+    ${B('10,000... 20,000... 50,000!', 250, 470, 250, 't-bl')}
+    ${S('VRRRR', 30, 60, 74, -12)}
+  `)}
+  ${P(40, 748, 1120, 420, 'bg-speed', `
+    ${gab('happy', { x: 70, y: 40, h: 360, notes: true })}
+    ${B('Notes counted. Nobody at the point touched them!', 340, 60, 330, 't-bl')}
+    ${SH('g-deposit-done.png', 720, 30, 350, 2)}
+    ${S('CLAC!', 330, 280, 70, -6, 'amber')}
+  `, '--cx:20%;--cy:50%')}
+  ${P(40, 1186, 560, 470, 'plain', `
+    ${bust('koffi', 'happy', { x: 20, y: 150, h: 320, phone: true })}
+    ${S('BZZT!', 330, 50, 72, 10, 'teal')}
+    ${B('Already on my Orange Money!', 270, 170, 260, 't-bl')}
+  `)}
+  ${P(618, 1186, 542, 470, 'bg-tone', `
+    ${PH('08-deposit-done.png', 26, 26, 250, -3, 420)}
+    ${C('The e-money leaves automatically once the GAB has counted. If the transfer fails, Awa sends it herself.', 296, 40, 220, 'dark')}
+  `)}
+  ${head(2, 'CHAPTER 2', 'A deposit without touching cash')}
+`);
+
+// ===== Page 3: withdrawals by QR or SMS code =====
+pages.push(`
+  ${P(40, 90, 560, 620, 'bg-tone', `
+    ${bust('mariam', 'smile', { x: 0, y: 290, h: 330, phone: true })}
+    ${B('I want 20,000 F from my Wave. Here is my QR.', 18, 30, 280, 't-bl')}
+    ${PH('11b-scan-customer-qr.png', 300, 60, 230, 4, 420)}
+    ${S('CLIC', 330, 470, 64, -8)}
+  `)}
+  ${P(618, 90, 542, 620, 'plain', `
+    ${PH('11c-withdrawal-qr.png', 26, 26, 260, -2, 560)}
+    ${bust('mariam', 'determined', { x: 300, y: 320, h: 300, flip: true, phone: true })}
+    ${B('I scan it and approve with my secret code.', 300, 110, 220, 't-bl')}
+  `)}
+  ${P(40, 728, 1120, 470, 'bg-lines', `
+    ${C('With Orange Money, the customer can give a code received by SMS instead.', 20, 20, 520)}
+    ${bust('koffi', 'surprised', { x: 50, y: 130, h: 330, phone: true })}
+    ${B('The SMS says... 095752!', 330, 150, 250, 't-bl')}
+    ${PH('11e-withdrawal-otp.png', 640, 40, 230, 3, 410)}
+    ${PH('11f-withdrawal-otp-paid.png', 880, 60, 210, -3, 380)}
+    ${S('OK!', 600, 340, 60, -10, 'teal')}
+  `)}
+  ${P(40, 1216, 620, 440, 'bg-speed', `
+    ${SH('g-take.png', 260, 30, 330, 3)}
+    ${gab('happy', { x: 20, y: 60, h: 330 })}
+    ${S('FRRT FRRT', 260, 330, 66, -6, 'amber')}
+  `, '--cx:25%;--cy:50%')}
+  ${P(678, 1216, 482, 440, 'plain', `
+    ${bust('koffi', 'happy', { x: 150, y: 170, h: 270 })}
+    ${C('The GAB pays the notes only after the operator has confirmed the payment.', 20, 22, 300, 'dark')}
+    ${B('Thank you!', 30, 230, 150, 't-br')}
+  `)}
+  ${head(3, 'CHAPTER 3', 'Withdrawals paid by QR or SMS code')}
+`);
+
+// ===== Page 4: self-service =====
+pages.push(`
+  ${P(40, 90, 1120, 470, 'bg-night', `
+    ${C('8 PM. Awa is busy with another customer...', 20, 20, 420)}
+    ${bust('mariam', 'smile', { x: 80, y: 140, h: 330, phone: true })}
+    ${B('No need to wait: I do it alone at the GAB.', 380, 110, 320, 't-bl')}
+    ${SH('gab1c.png', 740, 40, 340, 2)}
+  `)}
+  ${P(40, 578, 560, 540, 'bg-tone', `
+    ${SH('g-otp.png', 160, 26, 370, -2)}
+    ${bust('mariam', 'determined', { x: 0, y: 260, h: 280, phone: true })}
+    ${B('Orange sent me a code by SMS. Typed!', 250, 410, 260, 't-tl rect')}
+  `)}
+  ${P(618, 578, 542, 540, 'bg-speed', `
+    ${SH('g-limit.png', 24, 30, 250, -3)}
+    ${B('150,000 F? The GAB says to see the agent.', 290, 40, 230, 't-bl')}
+    ${bust('koffi', 'worried', { x: 300, y: 290, h: 250, sweat: true, flip: true })}
+    ${S('STOP!', 40, 400, 64, -10, 'amber')}
+  `, '--cx:30%;--cy:60%')}
+  ${P(40, 1136, 1120, 520, 'plain', `
+    ${bust('awa', 'smile', { x: 40, y: 200, h: 320 })}
+    ${B('Then I serve him with the GAB and a code. Everything shows in my day.', 270, 40, 380, 't-bl')}
+    ${PH('13-agent-machine-today.png', 700, 30, 250, 3, 470)}
+    ${C('Self-service: up to just below the ID threshold. Above it, the agent checks the ID and uses the GAB for the customer.', 290, 330, 380, 'dark')}
+  `)}
+  ${head(4, 'CHAPTER 4', 'Self-service at the GAB')}
+`);
+
+// ===== Page 5: head office =====
+pages.push(`
+  ${P(40, 90, 1120, 520, 'bg-tone', `
+    ${bust('kone', 'determined', { x: 10, y: 200, h: 320 })}
+    ${C('Head office, Mme Koné, on her laptop.', 20, 20, 300, 'dark')}
+    ${B('Network value, today\'s totals, and the share served by the GABs.', 20, 70, 300, 't-br')}
+    ${SH('20-dashboard.png', 380, 40, 700, 1.5)}
+  `)}
+  ${P(40, 628, 560, 520, 'bg-lines', `
+    ${bust('yao', 'determined', { x: 10, y: 220, h: 300 })}
+    ${PH('17-fallback-home.png', 300, 40, 230, 3, 440)}
+    ${B('Our GAB is down: I serve at the counter until it\'s fixed.', 18, 40, 270, 't-br rect')}
+  `)}
+  ${P(618, 628, 542, 520, 'plain', `
+    ${SH('21-dashboard-watch.png', 40, 26, 420, -1.5)}
+    ${gab('sick', { x: 20, y: 300, h: 210 })}
+    ${B('Adjamé GAB in fault, Cocody low on cash: head office sees it at once.', 190, 360, 320, 't-bl')}
+    ${S('!!', 440, 250, 80, 10, 'amber')}
+  `)}
+  ${P(40, 1166, 620, 490, 'bg-speed', `
+    ${van(20, 250, 360)}
+    ${S('VROOOM', 30, 130, 66, -8)}
+    ${C('GAB cash comes from head office\'s cash-in-transit company, never from the agent.', 20, 20, 330, 'dark')}
+    ${SH('43-replenish-form.png', 370, 30, 236, 3)}
+  `, '--cx:30%;--cy:75%')}
+  ${P(678, 1166, 482, 490, 'plain', `
+    ${PH('50-locked.png', 24, 26, 190, -3, 330)}
+    ${bust('kone', 'smile', { x: 250, y: 230, h: 250 })}
+    ${B('5 wrong PINs: locked. Only head office unlocks.', 230, 24, 230, 't-bl')}
+    <div class="title" style="left:30px;top:380px;font-size:70px;transform:rotate(-4deg)">THE END</div>
+  `)}
+  ${head(5, 'CHAPTER 5', 'Head office keeps watch')}
+`);
+
+document.getElementById('pages').innerHTML = pages.map((p, i) => `<div class="page" id="p${i + 1}">${p}</div>`).join('');
+</script>
+</body>
+</html>
