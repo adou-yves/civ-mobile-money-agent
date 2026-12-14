@@ -1,13 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../app_state.dart';
+import '../kiosk_state.dart';
 import '../models.dart';
 
 /// End-of-day close: the agent counts the drawer and reads each operator's
 /// balance; the backend compares with what the ledger expects.
 class ReconcileScreen extends StatefulWidget {
   const ReconcileScreen({super.key, required this.state});
-  final AppState state;
+  final KioskState state;
 
   @override
   State<ReconcileScreen> createState() => _ReconcileScreenState();
@@ -36,7 +36,7 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
     setState(() => _busy = true);
     try {
       await widget.state.refresh(); // send pending operations first
-      final r = await widget.state.api.reconcile(_counted, post: post);
+      final r = await widget.state.api.reconcile(widget.state.kioskId, _counted, post: post);
       setState(() {
         _result = r;
         _error = null;
@@ -65,9 +65,7 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
-            'Saisissez les montants comptés en caisse et lus sur chaque compte opérateur.',
-          ),
+          const Text('Saisissez les montants comptés en caisse et lus sur chaque compte opérateur.'),
           const SizedBox(height: 16),
           for (final e in _controllers.entries)
             Padding(
@@ -75,21 +73,11 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
               child: TextField(
                 controller: e.value,
                 keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: _label(e.key),
-                  suffixText: 'F CFA',
-                ),
+                decoration: InputDecoration(labelText: _label(e.key), suffixText: 'F CFA'),
               ),
             ),
-          FilledButton(
-            onPressed: _busy ? null : () => _submit(post: false),
-            child: const Text('Comparer'),
-          ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 16),
-              child: Text(_error!),
-            ),
+          FilledButton(onPressed: _busy ? null : () => _submit(post: false), child: const Text('Comparer')),
+          if (_error != null) Padding(padding: const EdgeInsets.only(top: 16), child: Text(_error!)),
           if (_result != null) ...[
             const SizedBox(height: 16),
             for (final l in lines)
@@ -100,11 +88,7 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
                 ),
                 trailing: Text(
                   formatXof(l['variance'] as int),
-                  style: TextStyle(
-                    color: (l['variance'] as int) == 0
-                        ? Colors.green
-                        : Colors.red,
-                  ),
+                  style: TextStyle(color: (l['variance'] as int) == 0 ? Colors.green : Colors.red),
                 ),
               ),
             if (_result!['balanced'] != true && _result!['posted'] != true)

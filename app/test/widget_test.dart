@@ -4,23 +4,14 @@ import 'package:civmm_agent/offline_queue.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class FakeApi implements KioskApi {
+class FakeApi implements SyncApi {
   FakeApi({this.fail = false, this.reject = const {}});
   final bool fail;
   final Set<String> reject;
   final received = <Operation>[];
 
   @override
-  Future<Map<String, int>> balances() async => {'CASH': 0};
-
-  @override
-  Future<Map<String, dynamic>> reconcile(
-    Map<String, int> counted, {
-    bool post = false,
-  }) async => {};
-
-  @override
-  Future<List<SyncResult>> sync(List<Operation> ops) async {
+  Future<List<SyncResult>> sync(String kioskId, List<Operation> ops) async {
     if (fail) throw Exception('offline');
     received.addAll(ops);
     return [
@@ -32,11 +23,7 @@ class FakeApi implements KioskApi {
   }
 }
 
-Operation op(
-  String id, {
-  OperationType type = OperationType.cashIn,
-  int amount = 10000,
-}) => Operation(
+Operation op(String id, {OperationType type = OperationType.cashIn, int amount = 10000}) => Operation(
   clientId: id,
   type: type,
   amount: amount,
@@ -51,7 +38,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    queue = OfflineQueue(await SharedPreferences.getInstance());
+    queue = OfflineQueue(await SharedPreferences.getInstance(), 'kiosk-1');
   });
 
   test('operation JSON matches the backend contract', () {
@@ -71,7 +58,7 @@ void main() {
 
     final api = FakeApi(reject: {'b'});
     expect(await queue.flush(api), 1);
-    expect(queue.pending.map((o) => o.clientId), ['b']);
+    expect(queue.pending, isEmpty); // rejected items leave the queue but stay listed
     expect(queue.rejected, {'b': 'insufficient balance'});
 
     await queue.discard('b');

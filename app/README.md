@@ -5,7 +5,7 @@ French-language app for the kiosk counter: balances per operator, record a depos
 ```bash
 flutter pub get
 flutter test
-flutter run --dart-define=API_URL=http://10.0.2.2:3000 --dart-define=KIOSK_ID=<kiosk id>
+flutter run --dart-define=API_URL=http://10.0.2.2:3000
 ```
 
-Build-time settings: `API_URL`, `KIOSK_ID`, `AGENT_ID` (until sign-in exists), `KYC_ID_REQUIRED_FROM_XOF` (must match the backend).
+Build-time settings: `API_URL` and `KYC_ID_REQUIRED_FROM_XOF` (must match the backend). Users sign in with their phone number and PIN; the app shows the agent screens or the network screens according to their role.

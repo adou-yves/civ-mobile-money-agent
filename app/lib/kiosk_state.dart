@@ -4,32 +4,40 @@ import 'api.dart';
 import 'models.dart';
 import 'offline_queue.dart';
 
-/// Holds balances and the offline queue for the current kiosk.
-class AppState extends ChangeNotifier {
-  AppState({required this.api, required this.queue, required this.agentId});
+/// Balances, today's operations and the offline queue for one point of sale.
+class KioskState extends ChangeNotifier {
+  KioskState({required this.api, required this.queue, required this.kiosk});
 
-  final KioskApi api;
+  final Api api;
   final OfflineQueue queue;
-  final String agentId;
+  final Map<String, dynamic> kiosk;
 
+  String get kioskId => kiosk['id'] as String;
   Map<String, int> balances = {};
+  List<Map<String, dynamic>> operations = [];
   bool online = true;
-  String? lastError;
+  bool loading = false;
 
   int get pendingCount => queue.pending.length;
   Map<String, String> get rejected => queue.rejected;
 
   Future<void> refresh() async {
+    loading = true;
+    notifyListeners();
     try {
       await queue.flush(api);
-      balances = await api.balances();
+      balances = await api.balances(kioskId);
+      operations = await api.operations(kioskId, today());
       online = true;
-      lastError = null;
-    } catch (e) {
+    } on ApiException {
+      online = true;
+      rethrow;
+    } catch (_) {
       online = false;
-      lastError = e.toString();
+    } finally {
+      loading = false;
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   Future<void> record(Operation op) async {

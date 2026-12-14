@@ -1,8 +1,16 @@
 # Kiosque Mobile Money (Côte d'Ivoire)
 
-Back office for mobile money agent points (kiosks) that serve several operators at once: Orange Money, MTN MoMo, Moov Money and Wave. Agents record each cash-in and cash-out, see their cash drawer and float per operator, close the day with a reconciliation, and track commissions. Owners follow several kiosks.
+Back office for a company that runs a network of mobile money points of sale across Côte d'Ivoire, each serving Orange Money, MTN MoMo, Moov Money and Wave. Agents record each deposit and withdrawal, see their cash drawer and float per operator, and close the day. Regional supervisors and head office follow every point live, get low-float alerts, move float between points and manage staff.
 
-The app **records** operations; it does not execute them. Cash-in and cash-out still happen on each operator's own agent app or USSD. This keeps the product outside BCEAO payment-service licensing for the MVP. See [docs/PLAN.md](docs/PLAN.md) for the product plan and regulatory notes.
+| Role | Sees | Can |
+| --- | --- | --- |
+| Administrateur (head office) | All points | Everything: open points, manage staff, transfers, capital |
+| Superviseur | Points in their regions | Dashboard, transfers between their points, capital |
+| Agent | Their own point | Record operations, see today's activity, end-of-day close |
+
+![Head office dashboard](docs/screenshots/10-dashboard.png)
+
+The app **records** operations; it does not execute them. Cash-in and cash-out still happen on each operator's own agent app or USSD. This keeps the product outside BCEAO payment-service licensing for the MVP. See [docs/PLAN.md](docs/PLAN.md) for the product plan and regulatory notes, and [docs/screenshots](docs/screenshots) for every screen.
 
 | Folder | What | Stack |
 | --- | --- | --- |
@@ -17,14 +25,18 @@ cd backend
 npm install --legacy-peer-deps
 npm run start:dev
 
-# Create a kiosk and note its id
-curl -s -X POST localhost:3000/v1/kiosks -H 'content-type: application/json' \
-  -d '{"name":"Kiosque Adjamé 1","ownerId":"owner-1"}'
-
-# Agent app (Android emulator reaches the host at 10.0.2.2)
+# App (Android emulator reaches the host at 10.0.2.2)
 cd ../app
-flutter run --dart-define=API_URL=http://10.0.2.2:3000 --dart-define=KIOSK_ID=<kiosk id>
+flutter run --dart-define=API_URL=http://10.0.2.2:3000
 ```
+
+With `DEMO_SEED=true` (set in `.env.example`) the API starts with a fictional company of five points (Plateau, Adjamé, Yopougon, Bouaké, San-Pédro) and a day of activity. Every demo user's PIN is `1234`:
+
+| Phone | User |
+| --- | --- |
+| 0700000001 | Administrateur (head office) |
+| 0700000002 | Superviseur Abidjan |
+| 0700000101 to 0700000105 | Agents, one per point |
 
 Tests: `npm test && npm run test:e2e` in `backend/`, `flutter test` in `app/`.
 
@@ -32,8 +44,15 @@ Tests: `npm test && npm run test:e2e` in `backend/`, `flutter test` in `app/`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/v1/kiosks` | Create a kiosk |
-| GET | `/v1/kiosks?ownerId=` | List kiosks |
+| POST | `/v1/auth/login` | Phone + PIN sign-in, returns a session token |
+| GET | `/v1/me` | Signed-in user, company and visible points |
+| POST | `/v1/kiosks` | Open a point of sale (admin) |
+| GET | `/v1/kiosks` | Points visible to the user |
+| GET | `/v1/kiosks/:id/operations?day=` | Operations of the day, newest first |
+| GET | `/v1/network/dashboard?day=` | Network view: points, holdings, alerts, totals by operator and region |
+| POST | `/v1/transfers` | Move cash or float between two points |
+| GET | `/v1/transfers?day=` | Transfers of the day |
+| GET, POST, PATCH | `/v1/users` | Staff accounts (admin) |
 | GET | `/v1/kiosks/:id/summary` | Balances per account and low-float alerts |
 | POST | `/v1/kiosks/:id/operations` | Record one operation (idempotent on `clientId`) |
 | POST | `/v1/kiosks/:id/sync` | Upload the device's offline queue |
@@ -67,6 +86,6 @@ The values in `backend/.env.example` are **placeholders**:
 ## Not built yet
 
 - PostgreSQL implementation of `LedgerStore` (schema in `backend/db/migrations/001_init.sql`)
-- Sign-in (phone + OTP), roles, and per-kiosk authorization; **the API is open, do not deploy it**
-- Owner dashboard screens (multi-kiosk) in the Flutter web build
+- SMS one-time code on first sign-in per device and lockout after failed PINs
+- Hosting, backups and monitoring; **do not put real customer data in this build**
 - SMS receipt parsing, bill payments and airtime via an aggregator (phase 2)

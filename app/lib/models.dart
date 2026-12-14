@@ -55,6 +55,8 @@ class Operation {
   final String? customerIdType;
   final String? customerIdNumber;
   final DateTime occurredAt;
+
+  /// Kept for older queued items; the server records the signed-in user.
   final String recordedBy;
 
   Map<String, dynamic> toJson() => {
@@ -62,15 +64,12 @@ class Operation {
     'type': type.code,
     'amount': amount,
     if (operator != null) 'operator': operator!.code,
-    if (operatorRef != null && operatorRef!.isNotEmpty)
-      'operatorRef': operatorRef,
+    if (operatorRef != null && operatorRef!.isNotEmpty) 'operatorRef': operatorRef,
     if (customerPhone != null || customerIdType != null)
       'customer': {
-        if (customerPhone != null && customerPhone!.isNotEmpty)
-          'phone': customerPhone,
+        if (customerPhone != null && customerPhone!.isNotEmpty) 'phone': customerPhone,
         if (customerIdType != null) 'idType': customerIdType,
-        if (customerIdNumber != null && customerIdNumber!.isNotEmpty)
-          'idNumber': customerIdNumber,
+        if (customerIdNumber != null && customerIdNumber!.isNotEmpty) 'idNumber': customerIdNumber,
       },
     'occurredAt': occurredAt.toUtc().toIso8601String(),
     'recordedBy': recordedBy,
@@ -82,9 +81,7 @@ class Operation {
       clientId: j['clientId'] as String,
       type: OperationType.values.firstWhere((t) => t.code == j['type']),
       amount: j['amount'] as int,
-      operator: j['operator'] == null
-          ? null
-          : Operator.values.firstWhere((o) => o.code == j['operator']),
+      operator: j['operator'] == null ? null : Operator.values.firstWhere((o) => o.code == j['operator']),
       operatorRef: j['operatorRef'] as String?,
       customerPhone: customer?['phone'] as String?,
       customerIdType: customer?['idType'] as String?,
@@ -96,6 +93,23 @@ class Operation {
 }
 
 final _xof = NumberFormat.decimalPattern('fr');
+
+/// Today's date in Côte d'Ivoire (UTC+0), as the API expects it.
+String today() => DateTime.now().toUtc().toIso8601String().substring(0, 10);
+
+/// Label for a ledger account such as CASH or FLOAT_ORANGE.
+String accountLabel(String account) => account == 'CASH'
+    ? 'Espèces'
+    : Operator.values.where((o) => o.floatAccount == account).map((o) => o.label).firstOrNull ?? account;
+
+String roleLabel(String role) => switch (role) {
+  'ADMIN' => 'Administrateur',
+  'SUPERVISOR' => 'Superviseur',
+  _ => 'Agent',
+};
+
+String operationLabel(String code) =>
+    OperationType.values.where((t) => t.code == code).map((t) => t.label).firstOrNull ?? code;
 
 /// Formats a whole-franc amount, e.g. "25 000 F CFA".
 String formatXof(int amount) => '${_xof.format(amount)} F CFA';
