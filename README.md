@@ -93,8 +93,12 @@ Tests: `npm test && npm run test:e2e` in `backend/`, `flutter test` in `app/`.
 | POST | `/v1/kiosks/:id/machine-orders/:orderId/sent` | Deposit: the agent has sent the e-money (`sentRef`) |
 | POST | `/v1/kiosks/:id/machine-orders/:orderId/reissue` | Withdrawal not paid (code expired, machine failed): new code |
 | POST | `/v1/kiosks/:id/machine-orders/:orderId/cancel` | Cancel an unused code (withdrawal: the customer is refunded) |
+| GET | `/v1/kiosks/:id/machine-orders/options` | Payment methods per wallet, self-service limit, automatic transfers |
+| POST | `/v1/kiosks/:id/machine-orders/:orderId/otp` | Withdrawal paid by SMS code: the code the customer received |
 | POST | `/v1/abm/gateway/orders/redeem` | The machine: the customer typed a code (signed) |
 | POST | `/v1/abm/gateway/orders/:id/complete` | The machine: notes taken (amount counted) or paid, or failure |
+| POST | `/v1/abm/gateway/self/start` | The machine: self-service deposit or withdrawal (number or wallet QR) |
+| POST | `/v1/abm/gateway/self/:id/status`, `/otp`, `/cancel` | The machine: payment status, SMS code typed, customer left |
 | GET | `/health` | Liveness |
 
 ## Agents and ABMs together: no cash in the agent's hands
@@ -122,6 +126,34 @@ At a point whose machine is in service, deposits and withdrawals go through the 
   (`ABM_REPLENISH`, `ABM_COLLECT`), not by the agent. Deposits refill the cassettes (recycling).
 - The agent who prepared the order is accountable for it; the machine's timeline shows each code
   deposit or withdrawal. Head office sees the share of deposits and withdrawals served by machines.
+
+## E-money through the operators: QR, SMS code, phone approval
+
+`WalletGateway` (`backend/src/wallets/`) is the company's link to each operator: it takes e-money
+from a customer (collection) and sends e-money to a customer (payout). The demo uses
+`SimulatedWalletGateway`; production needs one adapter per operator or an aggregator, on the
+company's merchant/distributor accounts.
+
+| Wallet | How the customer pays (withdrawal) | Based on |
+|---|---|---|
+| Orange Money | SMS/USSD code (OTP), QR | Orange Money Web Payment (Côte d'Ivoire), merchant QR |
+| MTN MoMo | Approval on the phone (request to pay), QR | MoMo API "Collections" |
+| Moov Money | Approval on the phone | through an aggregator (e.g. CinetPay) |
+| Wave | QR (`wave_launch_url`) | Wave Checkout API; payouts by Wave Payout API |
+
+- **Agent withdrawal:** instead of the customer sending e-money to the agent's number, the agent
+  picks a method; the order waits in `AWAITING_PAYMENT` (QR on screen, SMS code field, or "waiting
+  for approval"). Once the operator confirms, the operator reference is stored and the machine code
+  is issued. Three wrong SMS codes and the payment is refused.
+- **Deposit:** when the machine has counted the notes, the e-money is sent to the customer's wallet
+  automatically (idempotent by order id). If the transfer fails, the order falls back to `TO_SEND`
+  and the agent sends it (`WALLET_AUTO_PAYOUT=false` turns automatic transfers off).
+- **Customer's QR:** the agent (camera, `mobile_scanner`) or the machine reads the QR shown in the
+  customer's wallet app to get their number; each app's QR format is to confirm with the operator.
+- **Self-service at the machine:** the customer identifies by number or wallet QR and deposits or
+  withdraws alone, below `ABM_SELF_MAX_XOF` (default: just under the ID threshold). Above it the
+  machine answers `SEE_AGENT`. These operations are recorded by `device:<serial>`; a failed paid
+  withdrawal appears on the agent's screen to give a code or refund.
 
 ## ABM link
 
@@ -193,6 +225,7 @@ The values in `backend/.env.example` are **placeholders**:
 - SMS one-time code on first sign-in per device (second factor), device binding
 - The gateway on real ABM hardware (vendor and bank switch to confirm); a simulator stands in for it.
   The machines must be deposit-capable recyclers with a "code agent" screen; that screen is the vendor's or integrator's work
-- Bank-card deposits at the machine (only agent-code deposits are handled)
+- Bank-card deposits at the machine (only mobile money deposits are handled)
+- Real operator adapters for `WalletGateway` (needs merchant/distributor agreements and API keys from Orange, MTN, Moov or an aggregator, and Wave)
 - Hosting, backups and monitoring; **do not put real customer data in this build**
 - SMS receipt parsing, bill payments and airtime via an aggregator (phase 2)

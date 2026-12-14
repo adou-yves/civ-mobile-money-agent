@@ -369,7 +369,9 @@ export class KiosksService {
         recordedByName:
           users.get(o.recordedBy) ??
           (o.recordedBy.startsWith(DEVICE_ACTOR)
-            ? 'GAB (automatique)'
+            ? o.type === 'CASH_IN' || o.type === 'CASH_OUT'
+              ? 'client en libre-service'
+              : 'GAB (automatique)'
             : o.recordedBy),
       }))
       .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
