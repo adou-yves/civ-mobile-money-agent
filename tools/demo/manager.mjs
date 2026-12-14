@@ -8,7 +8,7 @@ await step('11-dashboard-tables', async () => { await page.mouse.move(640, 500);
 await step('12-points', () => tab('Points de vente'));
 await step('13-edit-point', async () => {
   await page.getByRole('button', { name: 'Modifier le point' }).last().click(); await page.waitForTimeout(800);
-  await fill(page, 'Nom', 'San-Pédro Port Autonome');
+  await fill(page, 'Nom', 'Yopougon Siporex Annexe');
 });
 await step('14-close-point', async () => {
   await page.getByRole('switch', { name: /Point ouvert/ }).click().catch(() => page.getByText('Point ouvert').click());
@@ -23,11 +23,11 @@ await step('16-transfer-form', async () => {
   await page.getByRole('button', { name: /Depuis/ }).click(); await page.waitForTimeout(500);
   await page.getByRole('menuitem', { name: /ABJ-ADJ-01/ }).last().click(); await page.waitForTimeout(500);
   await page.getByRole('button', { name: /Vers/ }).click(); await page.waitForTimeout(500);
-  await page.getByRole('menuitem', { name: /BKE-COM-01/ }).last().click(); await page.waitForTimeout(500);
+  await page.getByRole('menuitem', { name: /ABJ-COC-01/ }).last().click(); await page.waitForTimeout(500);
   await page.getByRole('button', { name: /Compte/ }).click(); await page.waitForTimeout(500);
   await page.getByRole('menuitem', { name: 'Cash dans le GAB' }).last().click(); await page.waitForTimeout(500);
   await fill(page, 'Montant', '300000');
-  await fill(page, 'Motif (facultatif)', 'Réappro GAB Bouaké');
+  await fill(page, 'Motif (facultatif)', 'Réappro GAB Cocody');
 });
 await step('17-transfers', async () => { await page.getByRole('button', { name: 'Transférer' }).click(); await page.waitForTimeout(1500); });
 await step('18-staff', () => tab('Équipe'));
@@ -37,7 +37,7 @@ await step('19-new-agent', async () => {
   await fill(page, 'Téléphone (10 chiffres)', '0700000106');
   await fill(page, 'PIN provisoire (6 chiffres)', '851936');
   await page.getByRole('button', { name: /Point de vente/ }).click(); await page.waitForTimeout(500);
-  await page.getByRole('menuitem', { name: /BKE-COM-01/ }).last().click(); await page.waitForTimeout(500);
+  await page.getByRole('menuitem', { name: /ABJ-COC-01/ }).last().click(); await page.waitForTimeout(500);
 });
 await step('20-staff-after', async () => { await page.getByRole('button', { name: 'Créer' }).click(); await page.waitForTimeout(1500); });
 await step('21-settings', () => tab('Réglages'));

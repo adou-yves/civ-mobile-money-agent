@@ -1,6 +1,6 @@
 # Kiosque Mobile Money (Côte d'Ivoire)
 
-Back office for a company that runs a network of points of sale across Côte d'Ivoire, each serving mobile money (Orange Money, MTN MoMo, Moov Money, Wave) and, where installed, an ABM (Automated Banking Machine, GAB). Agents record each deposit, withdrawal and ABM movement, see their cash drawer, floats and ABM cash, and close the day. Head office follows every point live, gets low-balance alerts, moves cash or float between points, edits or closes points, configures platforms and manages staff.
+Back office for a company that runs a network of points of sale in Côte d'Ivoire (Abidjan for now; other regions can be added), each serving mobile money (Orange Money, MTN MoMo, Moov Money, Wave) and, where installed, an ABM (Automated Banking Machine, GAB) that the company services: it loads the cash and the bank settles the withdrawals paid out. Agents record each deposit, withdrawal and ABM movement, see their cash drawer, floats and ABM cash, and close the day. Head office follows every point live, gets low-balance alerts, moves cash or float between points, edits or closes points, configures platforms and manages staff.
 
 Two levels only:
 
@@ -41,7 +41,7 @@ cd ../app
 flutter run --dart-define=API_URL=http://10.0.2.2:3000
 ```
 
-With `DEMO_SEED=true` (set in `.env.example`) the API starts with a fictional company of five points (Plateau, Adjamé, Yopougon, Bouaké, San-Pédro), ABMs at Plateau, Adjamé and Bouaké, and a day of activity. Every demo user's PIN is `582417`:
+With `DEMO_SEED=true` (set in `.env.example`) the API starts with a fictional company of five points in Abidjan (Plateau, Adjamé, Yopougon, Cocody, Treichville), ABMs serviced by the company at Plateau, Adjamé and Cocody, and a day of activity. Every demo user's PIN is `582417`:
 
 | Phone | User |
 | --- | --- |

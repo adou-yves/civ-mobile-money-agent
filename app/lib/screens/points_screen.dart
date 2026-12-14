@@ -214,7 +214,7 @@ class _PointDialogState extends State<PointDialog> {
             TextField(
               key: const Key('point-code'),
               controller: _code,
-              decoration: const InputDecoration(labelText: 'Code (ex. KOR-CEN-01)'),
+              decoration: const InputDecoration(labelText: 'Code (ex. ABJ-ABO-01)'),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -225,12 +225,12 @@ class _PointDialogState extends State<PointDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _region,
-              decoration: const InputDecoration(labelText: 'Région (ex. Poro)'),
+              decoration: const InputDecoration(labelText: 'Région (ex. Abidjan)'),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _commune,
-              decoration: const InputDecoration(labelText: 'Ville ou commune'),
+              decoration: const InputDecoration(labelText: 'Commune (ex. Abobo)'),
             ),
             if (_k != null)
               SwitchListTile(

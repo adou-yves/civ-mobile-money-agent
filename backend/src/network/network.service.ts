@@ -62,6 +62,7 @@ export class NetworkService {
       platforms.map((p) => [p.code, emptyTotals()]),
     ) as Record<string, DayTotals>;
     const byRegion: Record<string, DayTotals & { points: number }> = {};
+    const byCommune: Record<string, DayTotals & { points: number }> = {};
     const total = emptyTotals();
     const points = [];
 
@@ -75,13 +76,17 @@ export class NetworkService {
         if (o.operator)
           addToTotals((byOperator[o.operator] ??= emptyTotals()), o);
       }
-      const region = (byRegion[k.region] ??= { ...emptyTotals(), points: 0 });
-      region.points += 1;
-      region.operations += dayTotals.operations;
-      region.cashIn += dayTotals.cashIn;
-      region.cashOut += dayTotals.cashOut;
-      region.abmDispensed += dayTotals.abmDispensed;
-      region.commission += dayTotals.commission;
+      for (const area of [
+        (byRegion[k.region] ??= { ...emptyTotals(), points: 0 }),
+        (byCommune[k.commune] ??= { ...emptyTotals(), points: 0 }),
+      ]) {
+        area.points += 1;
+        area.operations += dayTotals.operations;
+        area.cashIn += dayTotals.cashIn;
+        area.cashOut += dayTotals.cashOut;
+        area.abmDispensed += dayTotals.abmDispensed;
+        area.commission += dayTotals.commission;
+      }
       for (const a of accounts) holdings[a] += balances[a] ?? 0;
       points.push({
         kiosk: k,
@@ -107,6 +112,7 @@ export class NetworkService {
       total,
       byOperator,
       byRegion,
+      byCommune,
       alerts: points.flatMap((p) =>
         p.alerts.map((a) => ({
           kioskId: p.kiosk.id,

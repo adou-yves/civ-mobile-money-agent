@@ -53,16 +53,16 @@ export const DEMO_POINTS = [
     commune: 'Yopougon',
   },
   {
-    code: 'BKE-COM-01',
-    name: 'Bouaké Commerce',
-    region: 'Gbêkê',
-    commune: 'Bouaké',
+    code: 'ABJ-COC-01',
+    name: 'Cocody Riviera 2',
+    region: 'Abidjan',
+    commune: 'Cocody',
   },
   {
-    code: 'SPE-POR-01',
-    name: 'San-Pédro Port',
-    region: 'San-Pédro',
-    commune: 'San-Pédro',
+    code: 'ABJ-TRE-01',
+    name: 'Treichville Gare Sud',
+    region: 'Abidjan',
+    commune: 'Treichville',
   },
 ] as const;
 
@@ -252,7 +252,7 @@ export class DemoSeeder implements OnApplicationBootstrap {
         );
       };
       const at = (ms: number) => new Date(opening + ms).toISOString();
-      const scale = i === 4 ? 0.35 : 1; // San-Pédro starts the day short of float
+      const scale = i === 4 ? 0.35 : 1; // Treichville starts the day short of float
       await post(
         { type: 'CAPITAL_DEPOSIT', amount: funding.CASH, occurredAt: at(0) },
         admin,
@@ -312,7 +312,7 @@ export class DemoSeeder implements OnApplicationBootstrap {
       }
       if (hasAbm) {
         // Withdrawals paid out by the machine, read from its counter during the day.
-        const heavy = i === 3 ? 1.9 : 1; // Bouaké's ABM runs low by evening
+        const heavy = i === 3 ? 1.9 : 1; // Cocody's ABM runs low by evening
         for (const [n, share] of [0.25, 0.3, 0.2].entries()) {
           await post(
             {

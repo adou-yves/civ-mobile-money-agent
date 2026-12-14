@@ -60,7 +60,7 @@ describe('Kiosk network API (e2e)', () => {
     expect(own.body).toHaveLength(1);
 
     const bouake = all.body.find(
-      (k: { code: string }) => k.code === 'BKE-COM-01',
+      (k: { code: string }) => k.code === 'ABJ-COC-01',
     );
     await request(server)
       .get(`/v1/kiosks/${bouake.id}/summary`)
@@ -174,12 +174,12 @@ describe('Kiosk network API (e2e)', () => {
     const edited = await request(server)
       .patch(`/v1/kiosks/${kioskId}`)
       .set('authorization', admin.auth)
-      .send({ name: 'San-Pédro Port Autonome', commune: 'Bardot' })
+      .send({ name: 'Treichville Gare Sud Bis', commune: 'Treichville' })
       .expect(200);
     expect(edited.body).toMatchObject({
-      name: 'San-Pédro Port Autonome',
-      commune: 'Bardot',
-      code: 'SPE-POR-01',
+      name: 'Treichville Gare Sud Bis',
+      commune: 'Treichville',
+      code: 'ABJ-TRE-01',
     });
     await request(server)
       .patch(`/v1/kiosks/${kioskId}`)
@@ -215,7 +215,7 @@ describe('Kiosk network API (e2e)', () => {
       .set('authorization', admin.auth)
       .expect(200);
     expect(dash.body.points).toHaveLength(4);
-    expect(dash.body.closedPoints[0].code).toBe('SPE-POR-01');
+    expect(dash.body.closedPoints[0].code).toBe('ABJ-TRE-01');
   });
 
   it('runs an ABM: load, withdrawals dispensed, unload, and platform switch-off', async () => {
@@ -392,21 +392,18 @@ describe('Kiosk network API (e2e)', () => {
       .expect(200);
     expect(dash.body.points).toHaveLength(5);
     expect(dash.body.total.operations).toBeGreaterThan(50);
-    expect(Object.keys(dash.body.byRegion).sort()).toEqual([
-      'Abidjan',
-      'Gbêkê',
-      'San-Pédro',
-    ]);
-    // San-Pédro is seeded short of float, so it raises alerts.
+    expect(Object.keys(dash.body.byRegion)).toEqual(['Abidjan']);
+    expect(Object.keys(dash.body.byCommune)).toHaveLength(5);
+    // Treichville is seeded short of float, so it raises alerts.
     expect(
-      dash.body.alerts.some((a: { code: string }) => a.code === 'SPE-POR-01'),
+      dash.body.alerts.some((a: { code: string }) => a.code === 'ABJ-TRE-01'),
     ).toBe(true);
 
     const from = dash.body.points.find(
       (p: { kiosk: { code: string } }) => p.kiosk.code === 'ABJ-PLA-01',
     );
     const to = dash.body.points.find(
-      (p: { kiosk: { code: string } }) => p.kiosk.code === 'SPE-POR-01',
+      (p: { kiosk: { code: string } }) => p.kiosk.code === 'ABJ-TRE-01',
     );
     const holdingsBefore = dash.body.holdings.FLOAT_WAVE;
     const t = {
@@ -427,7 +424,7 @@ describe('Kiosk network API (e2e)', () => {
       .set('authorization', admin.auth)
       .expect(200);
     const to2 = dash2.body.points.find(
-      (p: { kiosk: { code: string } }) => p.kiosk.code === 'SPE-POR-01',
+      (p: { kiosk: { code: string } }) => p.kiosk.code === 'ABJ-TRE-01',
     );
     expect(to2.balances.FLOAT_WAVE).toBe(to.balances.FLOAT_WAVE + 50_000);
     expect(dash2.body.holdings.FLOAT_WAVE).toBe(holdingsBefore);
@@ -439,10 +436,10 @@ describe('Kiosk network API (e2e)', () => {
       .post('/v1/kiosks')
       .set('authorization', admin.auth)
       .send({
-        code: 'KOR-CEN-01',
-        name: 'Korhogo Centre',
-        region: 'Poro',
-        commune: 'Korhogo',
+        code: 'ABJ-ABO-01',
+        name: 'Abobo Gare',
+        region: 'Abidjan',
+        commune: 'Abobo',
       })
       .expect(201);
     await request(server)

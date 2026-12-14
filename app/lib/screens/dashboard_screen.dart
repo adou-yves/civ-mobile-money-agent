@@ -26,7 +26,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final total = (d['total'] as Map).cast<String, dynamic>();
         final holdings = (d['holdings'] as Map).cast<String, dynamic>();
         final byOperator = (d['byOperator'] as Map).cast<String, dynamic>();
-        final byRegion = (d['byRegion'] as Map).cast<String, dynamic>();
+        // Points are in Abidjan for now, so the breakdown is by commune.
+        final byArea = ((d['byCommune'] ?? d['byRegion']) as Map).cast<String, dynamic>();
         final alerts = (d['alerts'] as List).cast<Map<String, dynamic>>();
         final inactive = (d['inactivePoints'] as List).cast<String>();
         final points = d['points'] as List;
@@ -99,11 +100,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ],
               const SizedBox(height: 20),
-              Text('Par région', style: theme.textTheme.titleMedium),
+              Text('Par commune', style: theme.textTheme.titleMedium),
               _Table(
-                header: const ['Région', 'Points', 'Opérations', 'Dépôts', 'Retraits'],
+                header: const ['Commune', 'Points', 'Opérations', 'Dépôts', 'Retraits'],
                 rows: [
-                  for (final e in byRegion.entries)
+                  for (final e in byArea.entries)
                     [
                       e.key,
                       '${e.value['points']}',

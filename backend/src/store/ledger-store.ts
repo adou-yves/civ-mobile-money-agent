@@ -29,9 +29,9 @@ export interface Kiosk {
   /** Short code printed on the kiosk, e.g. ABJ-PLA-01. */
   code: string;
   name: string;
-  /** Region or district, e.g. Abidjan, Gbêkê, San-Pédro. */
+  /** Region or district, e.g. Abidjan (all points for now), later Gbêkê, San-Pédro. */
   region: string;
-  /** City or commune, e.g. Plateau, Yopougon, Bouaké. */
+  /** City or commune, e.g. Plateau, Yopougon, Cocody. */
   commune: string;
   /** A closed point keeps its history but accepts no new operation. */
   active: boolean;
