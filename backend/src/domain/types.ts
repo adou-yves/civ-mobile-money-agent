@@ -1,19 +1,62 @@
-/** Mobile money operators served by a kiosk in Côte d'Ivoire. */
-export const OPERATORS = ['ORANGE', 'MTN', 'MOOV', 'WAVE'] as const;
-export type Operator = (typeof OPERATORS)[number];
+/**
+ * A platform served at the points of sale (Orange Money, MTN MoMo, Moov Money,
+ * Wave, ABM...). Platforms are configured per company by head office, so the
+ * code is a string such as ORANGE or ABM.
+ */
+export type Operator = string;
+export const PLATFORM_CODE = /^[A-Z0-9]{2,12}$/;
 
 /**
- * Ledger accounts. Kiosk assets are the cash drawer and one e-money float per
- * operator. CAPITAL, INCOME and VARIANCE are the counterparts that keep every
- * entry balanced (double-entry: the amounts of one entry always sum to zero).
+ * MOBILE_MONEY: an e-money wallet network; the point holds e-money float.
+ * ABM: an Automated Banking Machine (ATM / GAB) hosted at the point; staff load
+ * it with cash, customers withdraw from it, and the bank settles what it dispensed.
  */
-export type AssetAccount = 'CASH' | `FLOAT_${Operator}`;
+export const PLATFORM_KINDS = ['MOBILE_MONEY', 'ABM'] as const;
+export type PlatformKind = (typeof PLATFORM_KINDS)[number];
+
+/** Platforms every new company starts with. */
+export const DEFAULT_PLATFORMS: ReadonlyArray<{
+  code: string;
+  name: string;
+  color: string;
+  kind: PlatformKind;
+}> = [
+  {
+    code: 'ORANGE',
+    name: 'Orange Money',
+    color: '#FF7900',
+    kind: 'MOBILE_MONEY',
+  },
+  { code: 'MTN', name: 'MTN MoMo', color: '#FFCC00', kind: 'MOBILE_MONEY' },
+  { code: 'MOOV', name: 'Moov Money', color: '#0066B3', kind: 'MOBILE_MONEY' },
+  { code: 'WAVE', name: 'Wave', color: '#1DC8F2', kind: 'MOBILE_MONEY' },
+];
+
+/**
+ * Ledger accounts. Kiosk assets are the cash drawer, one balance per platform
+ * (FLOAT_<CODE>: e-money float for a wallet, or the amount the bank owes for an
+ * ABM) and, for an ABM, the cash inside the machine (MACHINE_<CODE>).
+ * CAPITAL, INCOME and VARIANCE are the counterparts that keep every entry
+ * balanced (double-entry: the amounts of one entry always sum to zero).
+ */
+export type AssetAccount = 'CASH' | `FLOAT_${string}` | `MACHINE_${string}`;
 export type Account = AssetAccount | 'CAPITAL' | 'INCOME' | 'VARIANCE';
+export const ASSET_ACCOUNT = /^(CASH|(FLOAT|MACHINE)_[A-Z0-9]{2,12})$/;
 
 export const floatAccount = (op: Operator): AssetAccount => `FLOAT_${op}`;
-export const ASSET_ACCOUNTS: readonly AssetAccount[] = [
+export const machineAccount = (op: Operator): AssetAccount => `MACHINE_${op}`;
+export const isAssetAccount = (a: string): a is AssetAccount =>
+  ASSET_ACCOUNT.test(a);
+/** The cash drawer, one balance per platform, and the cash inside each ABM. */
+export const assetAccounts = (
+  platforms: ReadonlyArray<{ code: string; kind: PlatformKind }>,
+): AssetAccount[] => [
   'CASH',
-  ...OPERATORS.map(floatAccount),
+  ...platforms.flatMap((p) =>
+    p.kind === 'ABM'
+      ? [machineAccount(p.code), floatAccount(p.code)]
+      : [floatAccount(p.code)],
+  ),
 ];
 
 /** Amounts are whole West African CFA francs (XOF has no minor unit). */
@@ -31,8 +74,31 @@ export const OPERATION_TYPES = [
   'CAPITAL_DEPOSIT',
   'CAPITAL_WITHDRAWAL',
   'COMMISSION_RECEIVED',
+  'ABM_LOAD',
+  'ABM_UNLOAD',
+  'ABM_DISPENSED',
 ] as const;
 export type OperationType = (typeof OPERATION_TYPES)[number];
+
+/** Which operation types each kind of platform accepts (capital movements are always allowed). */
+export const TYPES_BY_KIND: Record<PlatformKind, readonly OperationType[]> = {
+  MOBILE_MONEY: [
+    'CASH_IN',
+    'CASH_OUT',
+    'FLOAT_PURCHASE',
+    'COMMISSION_RECEIVED',
+    'CAPITAL_DEPOSIT',
+    'CAPITAL_WITHDRAWAL',
+  ],
+  ABM: [
+    'ABM_LOAD',
+    'ABM_UNLOAD',
+    'ABM_DISPENSED',
+    'COMMISSION_RECEIVED',
+    'CAPITAL_DEPOSIT',
+    'CAPITAL_WITHDRAWAL',
+  ],
+};
 
 export interface Customer {
   phone?: string;

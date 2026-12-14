@@ -7,14 +7,11 @@ import {
 import { BUSINESS_CONFIG } from '../config.js';
 import type { BusinessConfig } from '../config.js';
 import { assertRole } from '../auth/access.js';
+import { AuditService } from '../auth/audit.service.js';
+import type { RequestMeta } from '../auth/audit.service.js';
 import { lowFloatAlerts } from '../domain/float-alerts.js';
 import { insufficientFunds } from '../domain/ledger.js';
-import {
-  ASSET_ACCOUNTS,
-  AssetAccount,
-  OPERATORS,
-  Posting,
-} from '../domain/types.js';
+import { AssetAccount, Posting, assetAccounts } from '../domain/types.js';
 import {
   KiosksService,
   addToTotals,
@@ -34,69 +31,78 @@ export interface TransferDto {
   note?: string;
 }
 
+/** Head-office views and actions across the whole network of points. */
 @Injectable()
 export class NetworkService {
   constructor(
     private readonly store: LedgerStore,
     private readonly kiosks: KiosksService,
+    private readonly audit: AuditService,
     @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
 
   /**
-   * One screen for head office or a regional supervisor: every visible point
-   * of sale with its balances, alerts and the day's activity, plus totals for
-   * the network, per operator and per region.
+   * One screen for head office: every point of sale with its balances, alerts
+   * and the day's activity, plus totals for the network, per platform and per region.
    */
   async dashboard(user: User, day: string) {
-    assertRole(user, 'ADMIN', 'SUPERVISOR');
+    assertRole(user, 'ADMIN');
     const [from, to] = dayRange(day);
-    const visible = await this.kiosks.listKiosks(user);
-    const holdings = Object.fromEntries(
-      ASSET_ACCOUNTS.map((a) => [a, 0]),
-    ) as Record<AssetAccount, number>;
+    const platforms = (await this.store.listPlatforms(user.companyId)).filter(
+      (p) => p.active,
+    );
+    const accounts = assetAccounts(platforms);
+    const all = await this.kiosks.listKiosks(user);
+    const open = all.filter((k) => k.active);
+    const holdings = Object.fromEntries(accounts.map((a) => [a, 0])) as Record<
+      string,
+      number
+    >;
     const byOperator = Object.fromEntries(
-      OPERATORS.map((o) => [o, emptyTotals()]),
+      platforms.map((p) => [p.code, emptyTotals()]),
     ) as Record<string, DayTotals>;
     const byRegion: Record<string, DayTotals & { points: number }> = {};
     const total = emptyTotals();
     const points = [];
 
-    for (const k of visible) {
+    for (const k of open) {
       const balances = await this.store.balances(k.id);
       const ops = await this.store.listOperations(k.id, from, to);
-      const day = emptyTotals();
+      const dayTotals = emptyTotals();
       for (const o of ops) {
-        addToTotals(day, o);
+        addToTotals(dayTotals, o);
         addToTotals(total, o);
-        if (o.operator) addToTotals(byOperator[o.operator], o);
+        if (o.operator)
+          addToTotals((byOperator[o.operator] ??= emptyTotals()), o);
       }
       const region = (byRegion[k.region] ??= { ...emptyTotals(), points: 0 });
       region.points += 1;
-      region.operations += day.operations;
-      region.cashIn += day.cashIn;
-      region.cashOut += day.cashOut;
-      region.commission += day.commission;
-      for (const a of ASSET_ACCOUNTS) holdings[a] += balances[a];
-      const lastOperationAt =
-        ops
-          .map((o) => o.occurredAt)
-          .sort()
-          .at(-1) ?? null;
+      region.operations += dayTotals.operations;
+      region.cashIn += dayTotals.cashIn;
+      region.cashOut += dayTotals.cashOut;
+      region.abmDispensed += dayTotals.abmDispensed;
+      region.commission += dayTotals.commission;
+      for (const a of accounts) holdings[a] += balances[a] ?? 0;
       points.push({
         kiosk: k,
         balances: Object.fromEntries(
-          ASSET_ACCOUNTS.map((a) => [a, balances[a]]),
+          accounts.map((a) => [a, balances[a] ?? 0]),
         ),
         alerts: lowFloatAlerts(balances, this.config.lowFloat),
-        day,
-        lastOperationAt,
+        day: dayTotals,
+        lastOperationAt:
+          ops
+            .map((o) => o.occurredAt)
+            .sort()
+            .at(-1) ?? null,
       });
     }
 
     return {
       day,
-      scope: user.role === 'ADMIN' ? 'COMPANY' : user.regions,
+      platforms,
       points,
+      closedPoints: all.filter((k) => !k.active),
       holdings,
       total,
       byOperator,
@@ -115,12 +121,12 @@ export class NetworkService {
   }
 
   /**
-   * Moves cash or e-money float from one point of sale to another, e.g. a
-   * supervisor rebalancing Orange float from a quiet kiosk to a busy one.
-   * Both ledgers record it against CAPITAL, so company-wide holdings do not change.
+   * Moves cash, e-money float or ABM cash from one point of sale to another,
+   * e.g. rebalancing Orange float from a quiet kiosk to a busy one. Both ledgers
+   * record it against CAPITAL, so company-wide holdings do not change.
    */
-  async transfer(user: User, dto: TransferDto) {
-    assertRole(user, 'ADMIN', 'SUPERVISOR');
+  async transfer(user: User, dto: TransferDto, meta?: RequestMeta) {
+    assertRole(user, 'ADMIN');
     if (dto.fromKioskId === dto.toKioskId)
       throw new BadRequestException('choose two different points');
     const existing = await this.store.findTransfer(
@@ -128,8 +134,18 @@ export class NetworkService {
       dto.clientId,
     );
     if (existing) return { status: 'duplicate', transfer: existing };
-    await this.kiosks.kiosk(user, dto.fromKioskId);
-    await this.kiosks.kiosk(user, dto.toKioskId);
+    const from = await this.kiosks.kiosk(user, dto.fromKioskId);
+    const to = await this.kiosks.kiosk(user, dto.toKioskId);
+    if (!from.active || !to.active)
+      throw new UnprocessableEntityException('this point of sale is closed');
+    const platforms = (await this.store.listPlatforms(user.companyId)).filter(
+      (p) => p.active,
+    );
+    if (!assetAccounts(platforms).includes(dto.account)) {
+      throw new UnprocessableEntityException(
+        `unknown or inactive account ${dto.account}`,
+      );
+    }
 
     const out: Posting[] = [
       { account: dto.account, amount: -dto.amount },
@@ -155,17 +171,19 @@ export class NetworkService {
       createdAt: new Date().toISOString(),
     };
     await this.store.recordTransfer(transfer, out, into);
+    await this.audit.log(
+      user,
+      'TRANSFER',
+      `${from.code} → ${to.code}`,
+      { account: dto.account, amount: dto.amount },
+      meta,
+    );
     return { status: 'recorded', transfer };
   }
 
   async transfers(user: User, day: string) {
-    assertRole(user, 'ADMIN', 'SUPERVISOR');
-    const visible = new Set(
-      (await this.kiosks.listKiosks(user)).map((k) => k.id),
-    );
+    assertRole(user, 'ADMIN');
     const [from, to] = dayRange(day);
-    return (await this.store.listTransfers(user.companyId, from, to)).filter(
-      (t) => visible.has(t.fromKioskId) || visible.has(t.toKioskId),
-    );
+    return this.store.listTransfers(user.companyId, from, to);
   }
 }

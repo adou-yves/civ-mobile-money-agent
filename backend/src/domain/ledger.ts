@@ -1,10 +1,10 @@
 import {
-  ASSET_ACCOUNTS,
-  Account,
   AssetAccount,
   OperationInput,
   Posting,
   floatAccount,
+  isAssetAccount,
+  machineAccount,
 } from './types.js';
 
 export class LedgerError extends Error {}
@@ -60,6 +60,28 @@ export function postingsFor(op: OperationInput): Posting[] {
         { account: needOperator(), amount: a },
         { account: 'INCOME', amount: -a },
       ];
+    // ABM (cash machine) hosted at the point.
+    case 'ABM_LOAD':
+      // Staff move cash from the drawer into the machine's cassettes.
+      needOperator();
+      return [
+        { account: machineAccount(op.operator!), amount: a },
+        { account: 'CASH', amount: -a },
+      ];
+    case 'ABM_UNLOAD':
+      // Cash taken back out of the machine (unload or reject bin).
+      needOperator();
+      return [
+        { account: 'CASH', amount: a },
+        { account: machineAccount(op.operator!), amount: -a },
+      ];
+    case 'ABM_DISPENSED':
+      // Withdrawals paid out by the machine (from its counter or journal):
+      // the cash is gone and the bank now owes the same amount.
+      return [
+        { account: needOperator(), amount: a },
+        { account: machineAccount(op.operator!), amount: -a },
+      ];
   }
 }
 
@@ -68,20 +90,23 @@ export function assertBalanced(postings: Posting[]): void {
   if (sum !== 0) throw new LedgerError(`entry is unbalanced by ${sum} XOF`);
 }
 
-export type Balances = Record<Account, number>;
+/** Balance per account; an account never posted to reads as 0. */
+export type Balances = Record<string, number>;
 
 export function emptyBalances(): Balances {
-  const b = { CAPITAL: 0, INCOME: 0, VARIANCE: 0 } as Balances;
-  for (const acc of ASSET_ACCOUNTS) b[acc] = 0;
-  return b;
+  return { CASH: 0, CAPITAL: 0, INCOME: 0, VARIANCE: 0 };
 }
+
+export const balanceOf = (b: Balances, account: string): number =>
+  b[account] ?? 0;
 
 export function applyPostings(
   balances: Balances,
   postings: Posting[],
 ): Balances {
   const next = { ...balances };
-  for (const p of postings) next[p.account] += p.amount;
+  for (const p of postings)
+    next[p.account] = balanceOf(next, p.account) + p.amount;
   return next;
 }
 
@@ -94,12 +119,13 @@ export function insufficientFunds(
   postings: Posting[],
 ): AssetAccount | null {
   const after = applyPostings(balances, postings);
-  for (const acc of ASSET_ACCOUNTS) {
+  for (const p of postings) {
     if (
-      after[acc] < 0 &&
-      postings.some((p) => p.account === acc && p.amount < 0)
+      p.amount < 0 &&
+      isAssetAccount(p.account) &&
+      balanceOf(after, p.account) < 0
     )
-      return acc;
+      return p.account;
   }
   return null;
 }

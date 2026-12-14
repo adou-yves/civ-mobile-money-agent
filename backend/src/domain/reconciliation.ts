@@ -1,5 +1,5 @@
-import { Balances } from './ledger.js';
-import { ASSET_ACCOUNTS, AssetAccount, Posting, Xof } from './types.js';
+import { Balances, balanceOf } from './ledger.js';
+import { AssetAccount, Posting, Xof } from './types.js';
 
 export interface ReconciliationLine {
   account: AssetAccount;
@@ -28,10 +28,11 @@ export function reconcile(
 ): ReconciliationResult {
   const lines: ReconciliationLine[] = [];
   const adjustments: Posting[] = [];
-  for (const account of ASSET_ACCOUNTS) {
-    const c = counted[account];
+  for (const [account, c] of Object.entries(counted) as Array<
+    [AssetAccount, Xof | undefined]
+  >) {
     if (c === undefined) continue;
-    const expected = balances[account];
+    const expected = balanceOf(balances, account);
     const variance = c - expected;
     lines.push({ account, expected, counted: c, variance });
     if (variance !== 0) {

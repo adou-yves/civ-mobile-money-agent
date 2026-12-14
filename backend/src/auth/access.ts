@@ -3,20 +3,12 @@ import { Kiosk, Role, User } from '../store/ledger-store.js';
 
 /**
  * Who sees which point of sale:
- * - ADMIN: every point of the company.
- * - SUPERVISOR: every point in their regions.
+ * - ADMIN (head office): every point of the company.
  * - AGENT: only the points they are assigned to.
  */
 export function canAccessKiosk(user: User, kiosk: Kiosk): boolean {
   if (kiosk.companyId !== user.companyId) return false;
-  switch (user.role) {
-    case 'ADMIN':
-      return true;
-    case 'SUPERVISOR':
-      return user.regions.includes(kiosk.region);
-    case 'AGENT':
-      return user.kioskIds.includes(kiosk.id);
-  }
+  return user.role === 'ADMIN' || user.kioskIds.includes(kiosk.id);
 }
 
 export function assertKioskAccess(user: User, kiosk: Kiosk): void {

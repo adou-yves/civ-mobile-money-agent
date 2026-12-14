@@ -1,4 +1,4 @@
-import { Balances } from './ledger.js';
+import { Balances, balanceOf } from './ledger.js';
 import { AssetAccount, Xof } from './types.js';
 
 export type LowFloatThresholds = Partial<Record<AssetAccount, Xof>>;
@@ -15,10 +15,10 @@ export function lowFloatAlerts(
   thresholds: LowFloatThresholds,
 ): FloatAlert[] {
   return (Object.entries(thresholds) as Array<[AssetAccount, Xof]>)
-    .filter(([acc, t]) => balances[acc] < t)
+    .filter(([acc, t]) => balanceOf(balances, acc) < t)
     .map(([account, threshold]) => ({
       account,
-      balance: balances[account],
+      balance: balanceOf(balances, account),
       threshold,
     }))
     .sort((a, b) => a.balance / a.threshold - b.balance / b.threshold);

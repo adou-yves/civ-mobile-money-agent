@@ -4,23 +4,28 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { CurrentUser } from '../auth/auth.guard.js';
+import { CurrentUser, RequestInfo } from '../auth/auth.guard.js';
+import type { RequestMeta as Meta } from '../auth/audit.service.js';
+import type { AssetAccount } from '../domain/types.js';
 import type { User } from '../store/ledger-store.js';
 import { KiosksService } from './kiosks.service.js';
 import type {
   CreateKioskDto,
   OperationDto,
   ReconciliationDto,
+  UpdateKioskDto,
 } from './schemas.js';
 import {
   createKioskSchema,
   operationSchema,
   reconciliationSchema,
   syncBatchSchema,
+  updateKioskSchema,
 } from './schemas.js';
 
 const idParam = z.uuid();
@@ -35,8 +40,20 @@ export class KiosksController {
   create(
     @CurrentUser() user: User,
     @Body({ schema: createKioskSchema }) dto: CreateKioskDto,
+    @RequestInfo() meta: Meta,
   ) {
-    return this.kiosks.createKiosk(user, dto);
+    return this.kiosks.createKiosk(user, dto, meta);
+  }
+
+  /** Admin only: edit a point, or close / reopen it with { active }. */
+  @Patch(':id')
+  update(
+    @CurrentUser() user: User,
+    @Param('id', { schema: idParam }) id: string,
+    @Body({ schema: updateKioskSchema }) dto: UpdateKioskDto,
+    @RequestInfo() meta: Meta,
+  ) {
+    return this.kiosks.updateKiosk(user, id, dto, meta);
   }
 
   /** Points of sale the signed-in user may see. */
@@ -59,8 +76,9 @@ export class KiosksController {
     @CurrentUser() user: User,
     @Param('id', { schema: idParam }) id: string,
     @Body({ schema: operationSchema }) dto: OperationDto,
+    @RequestInfo() meta: Meta,
   ) {
-    return this.kiosks.record(user, id, dto);
+    return this.kiosks.record(user, id, dto, meta);
   }
 
   @Get(':id/operations')
@@ -79,8 +97,9 @@ export class KiosksController {
     @CurrentUser() user: User,
     @Param('id', { schema: idParam }) id: string,
     @Body({ schema: syncBatchSchema }) dto: { operations: OperationDto[] },
+    @RequestInfo() meta: Meta,
   ) {
-    return this.kiosks.sync(user, id, dto.operations);
+    return this.kiosks.sync(user, id, dto.operations, meta);
   }
 
   @Post(':id/reconciliation')
@@ -89,8 +108,15 @@ export class KiosksController {
     @CurrentUser() user: User,
     @Param('id', { schema: idParam }) id: string,
     @Body({ schema: reconciliationSchema }) dto: ReconciliationDto,
+    @RequestInfo() meta: Meta,
   ) {
-    return this.kiosks.reconcile(user, id, dto.counted, dto.post);
+    return this.kiosks.reconcile(
+      user,
+      id,
+      dto.counted as Partial<Record<AssetAccount, number>>,
+      dto.post,
+      meta,
+    );
   }
 
   @Get(':id/reports/daily')

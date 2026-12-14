@@ -13,13 +13,25 @@ import {
   insufficientFunds,
   postingsFor,
 } from '../domain/ledger.js';
-import { OPERATORS, OperationInput, Operator } from '../domain/types.js';
+import { DEFAULT_PLATFORMS, OperationInput } from '../domain/types.js';
+import { pinWeakness } from '../auth/password.js';
 import { estimateCommission } from '../domain/commission.js';
 import { LedgerStore } from '../store/ledger-store.js';
 import type { Kiosk, User } from '../store/ledger-store.js';
 
-/** Everyone in the demo signs in with this PIN. */
-export const DEMO_PIN = '1234';
+/** Everyone in the demo signs in with this PIN (6 digits, passes the PIN rules). */
+export const DEMO_PIN = '582417';
+
+/** The demo company also hosts ABMs (Automated Banking Machines). */
+export const DEMO_ABM = {
+  code: 'ABM',
+  name: 'GAB / ABM',
+  color: '#6A1B9A',
+  kind: 'ABM' as const,
+};
+/** Points of sale that host an ABM in the demo (index in DEMO_POINTS). */
+const ABM_POINTS = [0, 1, 3];
+const WALLETS = DEFAULT_PLATFORMS.map((p) => p.code);
 
 export const DEMO_POINTS = [
   {
@@ -56,7 +68,6 @@ export const DEMO_POINTS = [
 
 export const DEMO_USERS = {
   admin: { name: 'Direction générale', phone: '0700000001' },
-  supervisor: { name: 'Superviseur Abidjan', phone: '0700000002' },
   agents: [
     '0700000101',
     '0700000102',
@@ -74,15 +85,16 @@ const AGENT_NAMES = [
 ];
 
 /** Illustrative only: NOT real operator commission grids. */
-const DEMO_COMMISSIONS: BusinessConfig['commissions'] = Object.fromEntries(
-  OPERATORS.map((op) => [
+const DEMO_COMMISSIONS: BusinessConfig['commissions'] = Object.fromEntries([
+  ...WALLETS.map((op) => [
     op,
     {
       CASH_IN: [{ upTo: null, rateBps: 30 }],
       CASH_OUT: [{ upTo: null, rateBps: 50 }],
     },
   ]),
-);
+  [DEMO_ABM.code, { ABM_DISPENSED: [{ upTo: null, rateBps: 20 }] }],
+]);
 
 /**
  * Starts the API with a fictional company of five points of sale and a day of
@@ -109,16 +121,28 @@ export class DemoSeeder implements OnApplicationBootstrap {
       BOOTSTRAP_ADMIN_PIN: pin,
     } = process.env;
     if (name && phone && pin && !(await this.store.findUserByPhone(phone))) {
+      const weak = pinWeakness(pin, phone);
+      if (weak) throw new Error(`BOOTSTRAP_ADMIN_PIN refused: ${weak}`);
       const company = await this.store.createCompany({ name });
+      for (const p of DEFAULT_PLATFORMS) {
+        await this.store.upsertPlatform({
+          ...p,
+          companyId: company.id,
+          active: true,
+        });
+      }
       await this.store.createUser({
         companyId: company.id,
         name: 'Administrateur',
         phone,
         pinHash: hashPin(pin),
         role: 'ADMIN',
-        regions: [],
         kioskIds: [],
         active: true,
+        // The bootstrap PIN sits in an environment variable: replace it at first sign-in.
+        mustChangePin: true,
+        failedAttempts: 0,
+        lockedUntil: null,
       });
       this.log.log(`Created company ${name} and its first admin`);
     }
@@ -134,31 +158,42 @@ export class DemoSeeder implements OnApplicationBootstrap {
         FLOAT_MTN: 100_000,
         FLOAT_MOOV: 50_000,
         FLOAT_WAVE: 100_000,
+        MACHINE_ABM: 500_000,
       };
     }
     const company = await this.store.createCompany({
       name: 'Kiosque Express CI (démo)',
     });
+    for (const p of [...DEFAULT_PLATFORMS, DEMO_ABM]) {
+      await this.store.upsertPlatform({
+        ...p,
+        companyId: company.id,
+        active: true,
+      });
+    }
     const pinHash = hashPin(DEMO_PIN);
-    const base = { companyId: company.id, pinHash, active: true };
+    const base = {
+      companyId: company.id,
+      pinHash,
+      active: true,
+      mustChangePin: false,
+      failedAttempts: 0,
+      lockedUntil: null,
+    };
     const admin = await this.store.createUser({
       ...base,
       ...DEMO_USERS.admin,
       role: 'ADMIN',
-      regions: [],
-      kioskIds: [],
-    });
-    await this.store.createUser({
-      ...base,
-      ...DEMO_USERS.supervisor,
-      role: 'SUPERVISOR',
-      regions: ['Abidjan'],
       kioskIds: [],
     });
     const kiosks: Kiosk[] = [];
     const agents: User[] = [];
     for (const [i, p] of DEMO_POINTS.entries()) {
-      const k = await this.store.createKiosk({ ...p, companyId: company.id });
+      const k = await this.store.createKiosk({
+        ...p,
+        companyId: company.id,
+        active: true,
+      });
       kiosks.push(k);
       agents.push(
         await this.store.createUser({
@@ -166,7 +201,6 @@ export class DemoSeeder implements OnApplicationBootstrap {
           name: AGENT_NAMES[i],
           phone: DEMO_USERS.agents[i],
           role: 'AGENT',
-          regions: [],
           kioskIds: [k.id],
         }),
       );
@@ -223,7 +257,24 @@ export class DemoSeeder implements OnApplicationBootstrap {
         { type: 'CAPITAL_DEPOSIT', amount: funding.CASH, occurredAt: at(0) },
         admin,
       );
-      for (const op of OPERATORS) {
+      const hasAbm = ABM_POINTS.includes(i);
+      if (hasAbm) {
+        // Head office funds the machine's first load, then the agent loads it.
+        await post(
+          { type: 'CAPITAL_DEPOSIT', amount: 2_000_000, occurredAt: at(0) },
+          admin,
+        );
+        await post(
+          {
+            type: 'ABM_LOAD',
+            operator: DEMO_ABM.code,
+            amount: 2_000_000,
+            occurredAt: at(60_000),
+          },
+          agents[i],
+        );
+      }
+      for (const op of WALLETS) {
         await post(
           {
             type: 'CAPITAL_DEPOSIT',
@@ -236,7 +287,7 @@ export class DemoSeeder implements OnApplicationBootstrap {
       }
       const count = Math.round(22 * busy[i]);
       for (let n = 0; n < count; n++) {
-        const operator: Operator = OPERATORS[Math.floor(rand() * 4)];
+        const operator = WALLETS[Math.floor(rand() * 4)];
         const type = rand() < 0.55 ? 'CASH_OUT' : 'CASH_IN';
         const amount = Math.round((2_000 + rand() * 90_000) / 500) * 500;
         const big = amount >= this.config.kyc.idRequiredFromXof;
@@ -258,6 +309,21 @@ export class DemoSeeder implements OnApplicationBootstrap {
           },
           agents[i],
         );
+      }
+      if (hasAbm) {
+        // Withdrawals paid out by the machine, read from its counter during the day.
+        const heavy = i === 3 ? 1.9 : 1; // Bouaké's ABM runs low by evening
+        for (const [n, share] of [0.25, 0.3, 0.2].entries()) {
+          await post(
+            {
+              type: 'ABM_DISPENSED',
+              operator: DEMO_ABM.code,
+              amount: Math.round((2_000_000 * share * heavy) / 5_000) * 5_000,
+              occurredAt: at(((n + 1) / 4) * span),
+            },
+            agents[i],
+          );
+        }
       }
     }
     this.log.log(

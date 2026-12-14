@@ -2,10 +2,24 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Balances, applyPostings, emptyBalances } from '../domain/ledger.js';
 import { LedgerEntry, OperationInput, Posting } from '../domain/types.js';
+import type { PlatformKind } from '../domain/types.js';
 
 export interface Company {
   id: string;
   name: string;
+}
+
+/** A platform served at the company's points: Orange Money, Wave, ABM... */
+export interface Platform {
+  companyId: string;
+  /** Upper-case code used in ledger accounts (FLOAT_<CODE>); never changes. */
+  code: string;
+  name: string;
+  /** Hex colour shown in the app, e.g. #FF7900. */
+  color: string;
+  /** MOBILE_MONEY wallet network, or ABM cash machine; fixed at creation. */
+  kind: PlatformKind;
+  active: boolean;
 }
 
 /** A point of sale (kiosk) of the company. */
@@ -15,13 +29,16 @@ export interface Kiosk {
   /** Short code printed on the kiosk, e.g. ABJ-PLA-01. */
   code: string;
   name: string;
-  /** Administrative region or district, e.g. Abidjan, Gbêkê, San-Pédro. */
+  /** Region or district, e.g. Abidjan, Gbêkê, San-Pédro. */
   region: string;
   /** City or commune, e.g. Plateau, Yopougon, Bouaké. */
   commune: string;
+  /** A closed point keeps its history but accepts no new operation. */
+  active: boolean;
 }
 
-export const ROLES = ['ADMIN', 'SUPERVISOR', 'AGENT'] as const;
+/** Head office (ADMIN) or a counter agent (AGENT). */
+export const ROLES = ['ADMIN', 'AGENT'] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface User {
@@ -31,11 +48,33 @@ export interface User {
   phone: string;
   pinHash: string;
   role: Role;
-  /** SUPERVISOR: the regions they oversee. */
-  regions: string[];
   /** AGENT: the points of sale they work at. */
   kioskIds: string[];
   active: boolean;
+  /** Set when an admin issues a temporary PIN; the user must choose their own. */
+  mustChangePin: boolean;
+  failedAttempts: number;
+  lockedUntil: string | null;
+}
+
+export interface Session {
+  id: string;
+  userId: string;
+  createdAt: string;
+  lastSeenAt: string;
+  revokedAt: string | null;
+  ip?: string;
+  userAgent?: string;
+}
+
+export interface AuditEntry {
+  at: string;
+  companyId: string;
+  userId: string | null;
+  action: string;
+  target?: string;
+  ip?: string;
+  details?: Record<string, unknown>;
 }
 
 export interface StoredOperation extends OperationInput {
@@ -66,6 +105,9 @@ export abstract class LedgerStore {
   abstract createCompany(c: Omit<Company, 'id'>): Promise<Company>;
   abstract getCompany(id: string): Promise<Company | undefined>;
 
+  abstract upsertPlatform(p: Platform): Promise<Platform>;
+  abstract listPlatforms(companyId: string): Promise<Platform[]>;
+
   abstract createUser(u: Omit<User, 'id'>): Promise<User>;
   abstract getUser(id: string): Promise<User | undefined>;
   abstract findUserByPhone(phone: string): Promise<User | undefined>;
@@ -75,9 +117,26 @@ export abstract class LedgerStore {
     patch: Partial<Omit<User, 'id' | 'companyId'>>,
   ): Promise<User>;
 
+  abstract createSession(s: Omit<Session, 'id'>): Promise<Session>;
+  abstract getSession(id: string): Promise<Session | undefined>;
+  abstract touchSession(id: string, at: string): Promise<void>;
+  abstract revokeSession(id: string, at: string): Promise<void>;
+  abstract revokeUserSessions(userId: string, at: string): Promise<void>;
+
+  abstract audit(e: AuditEntry): Promise<void>;
+  abstract listAudit(
+    companyId: string,
+    from?: string,
+    to?: string,
+  ): Promise<AuditEntry[]>;
+
   abstract createKiosk(k: Omit<Kiosk, 'id'>): Promise<Kiosk>;
   abstract getKiosk(id: string): Promise<Kiosk | undefined>;
   abstract listKiosks(companyId: string): Promise<Kiosk[]>;
+  abstract updateKiosk(
+    id: string,
+    patch: Partial<Omit<Kiosk, 'id' | 'companyId'>>,
+  ): Promise<Kiosk>;
 
   abstract findOperation(
     kioskId: string,
@@ -121,10 +180,16 @@ export abstract class LedgerStore {
   ): Promise<Transfer[]>;
 }
 
+const inRange = (at: string, from?: string, to?: string) =>
+  (!from || at >= from) && (!to || at < to);
+
 @Injectable()
 export class InMemoryLedgerStore extends LedgerStore {
   private companies = new Map<string, Company>();
+  private platforms: Platform[] = [];
   private users = new Map<string, User>();
+  private sessions = new Map<string, Session>();
+  private auditLog: AuditEntry[] = [];
   private kiosks = new Map<string, Kiosk>();
   private ops = new Map<string, StoredOperation[]>();
   private entries = new Map<string, LedgerEntry[]>();
@@ -137,6 +202,19 @@ export class InMemoryLedgerStore extends LedgerStore {
   }
   async getCompany(id: string) {
     return this.companies.get(id);
+  }
+
+  async upsertPlatform(p: Platform) {
+    this.platforms = [
+      ...this.platforms.filter(
+        (x) => !(x.companyId === p.companyId && x.code === p.code),
+      ),
+      p,
+    ];
+    return p;
+  }
+  async listPlatforms(companyId: string) {
+    return this.platforms.filter((p) => p.companyId === companyId);
   }
 
   async createUser(u: Omit<User, 'id'>) {
@@ -159,6 +237,36 @@ export class InMemoryLedgerStore extends LedgerStore {
     return user;
   }
 
+  async createSession(s: Omit<Session, 'id'>) {
+    const session = { ...s, id: randomUUID() };
+    this.sessions.set(session.id, session);
+    return session;
+  }
+  async getSession(id: string) {
+    return this.sessions.get(id);
+  }
+  async touchSession(id: string, at: string) {
+    const s = this.sessions.get(id);
+    if (s) s.lastSeenAt = at;
+  }
+  async revokeSession(id: string, at: string) {
+    const s = this.sessions.get(id);
+    if (s && !s.revokedAt) s.revokedAt = at;
+  }
+  async revokeUserSessions(userId: string, at: string) {
+    for (const s of this.sessions.values())
+      if (s.userId === userId && !s.revokedAt) s.revokedAt = at;
+  }
+
+  async audit(e: AuditEntry) {
+    this.auditLog.push(e);
+  }
+  async listAudit(companyId: string, from?: string, to?: string) {
+    return this.auditLog.filter(
+      (e) => e.companyId === companyId && inRange(e.at, from, to),
+    );
+  }
+
   async createKiosk(k: Omit<Kiosk, 'id'>) {
     const kiosk = { ...k, id: randomUUID() };
     this.kiosks.set(kiosk.id, kiosk);
@@ -171,6 +279,14 @@ export class InMemoryLedgerStore extends LedgerStore {
     return [...this.kiosks.values()]
       .filter((k) => k.companyId === companyId)
       .sort((a, b) => a.code.localeCompare(b.code));
+  }
+  async updateKiosk(
+    id: string,
+    patch: Partial<Omit<Kiosk, 'id' | 'companyId'>>,
+  ) {
+    const kiosk = { ...this.kiosks.get(id)!, ...patch };
+    this.kiosks.set(id, kiosk);
+    return kiosk;
   }
 
   async findOperation(kioskId: string, clientId: string) {
@@ -193,8 +309,8 @@ export class InMemoryLedgerStore extends LedgerStore {
     );
   }
   async listOperations(kioskId: string, from?: string, to?: string) {
-    return (this.ops.get(kioskId) ?? []).filter(
-      (o) => (!from || o.occurredAt >= from) && (!to || o.occurredAt < to),
+    return (this.ops.get(kioskId) ?? []).filter((o) =>
+      inRange(o.occurredAt, from, to),
     );
   }
 
@@ -210,10 +326,7 @@ export class InMemoryLedgerStore extends LedgerStore {
   }
   async listTransfers(companyId: string, from?: string, to?: string) {
     return this.transfers.filter(
-      (t) =>
-        t.companyId === companyId &&
-        (!from || t.createdAt >= from) &&
-        (!to || t.createdAt < to),
+      (t) => t.companyId === companyId && inRange(t.createdAt, from, to),
     );
   }
 

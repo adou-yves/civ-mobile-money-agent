@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { ASSET_ACCOUNTS, OPERATION_TYPES, OPERATORS } from '../domain/types.js';
+import {
+  ASSET_ACCOUNT,
+  OPERATION_TYPES,
+  PLATFORM_CODE,
+} from '../domain/types.js';
 
 const xof = z.number().int().positive().max(100_000_000);
 
@@ -12,11 +16,15 @@ export const createKioskSchema = z.object({
   commune: z.string().min(1).max(80),
 });
 
+export const updateKioskSchema = createKioskSchema
+  .partial()
+  .extend({ active: z.boolean().optional() });
+
 export const operationSchema = z.object({
   clientId: z.uuid(),
   type: z.enum(OPERATION_TYPES),
   amount: xof,
-  operator: z.enum(OPERATORS).optional(),
+  operator: z.string().regex(PLATFORM_CODE).optional(),
   operatorRef: z.string().max(64).optional(),
   customer: z
     .object({
@@ -39,19 +47,13 @@ export const syncBatchSchema = z.object({
   operations: z.array(operationSchema).min(1).max(500),
 });
 
-const counted = Object.fromEntries(
-  ASSET_ACCOUNTS.map((a) => [a, z.number().int().min(0).optional()]),
-);
+/** Counted balances per account: CASH, FLOAT_<PLATFORM>, MACHINE_<ABM>. */
 export const reconciliationSchema = z.object({
-  counted: z.object(
-    counted as Record<
-      (typeof ASSET_ACCOUNTS)[number],
-      z.ZodOptional<z.ZodNumber>
-    >,
-  ),
+  counted: z.record(z.string().regex(ASSET_ACCOUNT), z.number().int().min(0)),
   post: z.boolean().default(false),
 });
 
 export type CreateKioskDto = z.infer<typeof createKioskSchema>;
+export type UpdateKioskDto = z.infer<typeof updateKioskSchema>;
 export type OperationDto = z.infer<typeof operationSchema>;
 export type ReconciliationDto = z.infer<typeof reconciliationSchema>;

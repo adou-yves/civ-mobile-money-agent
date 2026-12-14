@@ -3,6 +3,7 @@ import {
   ConflictException,
   Controller,
   Get,
+  HttpCode,
   NotFoundException,
   Param,
   Patch,
@@ -10,40 +11,43 @@ import {
 } from '@nestjs/common';
 import { z } from 'zod';
 import { assertRole } from '../auth/access.js';
-import { CurrentUser } from '../auth/auth.guard.js';
-import { publicUser } from '../auth/auth.controller.js';
-import { hashPin } from '../auth/password.js';
+import { AuditService } from '../auth/audit.service.js';
+import type { RequestMeta } from '../auth/audit.service.js';
+import { CurrentUser, RequestInfo } from '../auth/auth.guard.js';
+import { publicUser } from '../auth/auth.service.js';
+import { hashPin, pinWeakness } from '../auth/password.js';
 import { LedgerStore, ROLES } from '../store/ledger-store.js';
 import type { User } from '../store/ledger-store.js';
 
 const phone = z.string().regex(/^\d{10}$/, 'Ivorian number, 10 digits');
+const pin = z.string().regex(/^\d{6}$/, 'PIN of 6 digits');
 const createUserSchema = z.object({
   name: z.string().min(1).max(120),
   phone,
-  pin: z.string().regex(/^\d{4,6}$/),
+  /** Temporary PIN: the user must choose their own at first sign-in. */
+  pin,
   role: z.enum(ROLES),
-  regions: z.array(z.string()).default([]),
   kioskIds: z.array(z.uuid()).default([]),
 });
 const updateUserSchema = z.object({
   name: z.string().min(1).max(120).optional(),
-  pin: z
-    .string()
-    .regex(/^\d{4,6}$/)
-    .optional(),
-  regions: z.array(z.string()).optional(),
+  role: z.enum(ROLES).optional(),
   kioskIds: z.array(z.uuid()).optional(),
   active: z.boolean().optional(),
 });
+const resetPinSchema = z.object({ pin });
 
-/** Staff management, admin only. */
+/** Staff management, head office only. */
 @Controller('users')
 export class UsersController {
-  constructor(private readonly store: LedgerStore) {}
+  constructor(
+    private readonly store: LedgerStore,
+    private readonly audit: AuditService,
+  ) {}
 
   @Get()
   async list(@CurrentUser() user: User) {
-    assertRole(user, 'ADMIN', 'SUPERVISOR');
+    assertRole(user, 'ADMIN');
     return (await this.store.listUsers(user.companyId)).map(publicUser);
   }
 
@@ -51,6 +55,7 @@ export class UsersController {
   async create(
     @CurrentUser() user: User,
     @Body({ schema: createUserSchema }) dto: z.infer<typeof createUserSchema>,
+    @RequestInfo() meta: RequestMeta,
   ) {
     assertRole(user, 'ADMIN');
     if (await this.store.findUserByPhone(dto.phone)) {
@@ -58,14 +63,25 @@ export class UsersController {
         'a user with this phone number already exists',
       );
     }
+    this.assertStrong(dto.pin, dto.phone);
     await this.assertOwnKiosks(user, dto.kioskIds);
-    const { pin, ...rest } = dto;
+    const { pin: p, ...rest } = dto;
     const created = await this.store.createUser({
       ...rest,
       companyId: user.companyId,
-      pinHash: hashPin(pin),
+      pinHash: hashPin(p),
       active: true,
+      mustChangePin: true,
+      failedAttempts: 0,
+      lockedUntil: null,
     });
+    await this.audit.log(
+      user,
+      'USER_CREATED',
+      created.name,
+      { role: created.role },
+      meta,
+    );
     return publicUser(created);
   }
 
@@ -74,19 +90,63 @@ export class UsersController {
     @CurrentUser() user: User,
     @Param('id', { schema: z.uuid() }) id: string,
     @Body({ schema: updateUserSchema }) dto: z.infer<typeof updateUserSchema>,
+    @RequestInfo() meta: RequestMeta,
   ) {
     assertRole(user, 'ADMIN');
+    const target = await this.target(user, id);
+    if (
+      target.id === user.id &&
+      (dto.active === false || dto.role === 'AGENT')
+    ) {
+      throw new ConflictException('you cannot deactivate or demote yourself');
+    }
+    if (dto.kioskIds) await this.assertOwnKiosks(user, dto.kioskIds);
+    const updated = await this.store.updateUser(id, dto);
+    if (dto.active === false || dto.role)
+      await this.store.revokeUserSessions(id, new Date().toISOString());
+    await this.audit.log(
+      user,
+      dto.active === false ? 'USER_DEACTIVATED' : 'USER_UPDATED',
+      updated.name,
+      dto,
+      meta,
+    );
+    return publicUser(updated);
+  }
+
+  /** Issues a temporary PIN, unlocks the account and signs the user out everywhere. */
+  @Post(':id/reset-pin')
+  @HttpCode(200)
+  async resetPin(
+    @CurrentUser() user: User,
+    @Param('id', { schema: z.uuid() }) id: string,
+    @Body({ schema: resetPinSchema }) dto: { pin: string },
+    @RequestInfo() meta: RequestMeta,
+  ) {
+    assertRole(user, 'ADMIN');
+    const target = await this.target(user, id);
+    this.assertStrong(dto.pin, target.phone);
+    const updated = await this.store.updateUser(id, {
+      pinHash: hashPin(dto.pin),
+      mustChangePin: true,
+      failedAttempts: 0,
+      lockedUntil: null,
+    });
+    await this.store.revokeUserSessions(id, new Date().toISOString());
+    await this.audit.log(user, 'PIN_RESET', target.name, undefined, meta);
+    return publicUser(updated);
+  }
+
+  private assertStrong(p: string, phoneNumber: string) {
+    const weak = pinWeakness(p, phoneNumber);
+    if (weak) throw new ConflictException(`PIN too weak: ${weak}`);
+  }
+
+  private async target(user: User, id: string) {
     const target = await this.store.getUser(id);
     if (!target || target.companyId !== user.companyId)
       throw new NotFoundException();
-    if (dto.kioskIds) await this.assertOwnKiosks(user, dto.kioskIds);
-    const { pin, ...rest } = dto;
-    return publicUser(
-      await this.store.updateUser(id, {
-        ...rest,
-        ...(pin ? { pinHash: hashPin(pin) } : {}),
-      }),
-    );
+    return target;
   }
 
   private async assertOwnKiosks(user: User, ids: string[]) {

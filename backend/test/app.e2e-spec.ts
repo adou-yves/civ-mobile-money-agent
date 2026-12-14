@@ -40,30 +40,19 @@ describe('Kiosk network API (e2e)', () => {
     await request(server).get('/v1/kiosks').expect(401);
     await request(server)
       .post('/v1/auth/login')
-      .send({ phone: DEMO_USERS.admin.phone, pin: '0000' })
+      .send({ phone: DEMO_USERS.admin.phone, pin: '000000' })
       .expect(401);
     await request(server).get('/health').expect(200);
   });
 
-  it('scopes points of sale by role', async () => {
+  it('has two levels only: head office sees every point, an agent only their own', async () => {
     const admin = await login(DEMO_USERS.admin.phone);
-    const sup = await login(DEMO_USERS.supervisor.phone);
     const agent = await login(DEMO_USERS.agents[0]);
-
     const all = await request(server)
       .get('/v1/kiosks')
       .set('authorization', admin.auth)
       .expect(200);
     expect(all.body).toHaveLength(5);
-    const abidjan = await request(server)
-      .get('/v1/kiosks')
-      .set('authorization', sup.auth)
-      .expect(200);
-    expect(abidjan.body.map((k: { region: string }) => k.region)).toEqual([
-      'Abidjan',
-      'Abidjan',
-      'Abidjan',
-    ]);
     const own = await request(server)
       .get('/v1/kiosks')
       .set('authorization', agent.auth)
@@ -75,17 +64,229 @@ describe('Kiosk network API (e2e)', () => {
     );
     await request(server)
       .get(`/v1/kiosks/${bouake.id}/summary`)
-      .set('authorization', sup.auth)
-      .expect(403);
-    await request(server)
-      .get(`/v1/kiosks/${bouake.id}/summary`)
       .set('authorization', agent.auth)
       .expect(403);
+    for (const [method, url] of [
+      ['get', `/v1/network/dashboard?day=${DAY}`],
+      ['get', '/v1/users'],
+      ['get', `/v1/audit?day=${DAY}`],
+      ['patch', `/v1/kiosks/${bouake.id}`],
+      ['post', '/v1/platforms'],
+    ] as const) {
+      const req = request(server)[method](url).set('authorization', agent.auth);
+      await (
+        method === 'get'
+          ? req
+          : req.send(
+              method === 'post'
+                ? { code: 'XX', name: 'x', color: '#000000' }
+                : { name: 'x' },
+            )
+      ).expect(403);
+    }
+  });
+
+  it('locks an account after five wrong PINs and records it in the journal', async () => {
+    const phone = DEMO_USERS.agents[1];
+    for (let i = 0; i < 5; i++) {
+      await request(server)
+        .post('/v1/auth/login')
+        .send({ phone, pin: '000000' })
+        .expect(401);
+    }
+    // Even the right PIN is refused while locked.
     await request(server)
+      .post('/v1/auth/login')
+      .send({ phone, pin: DEMO_PIN })
+      .expect(423);
+
+    const admin = await login(DEMO_USERS.admin.phone);
+    const today = new Date().toISOString().slice(0, 10);
+    const journal = await request(server)
+      .get('/v1/audit')
+      .query({ day: today })
+      .set('authorization', admin.auth)
+      .expect(200);
+    expect(journal.body.map((e: { action: string }) => e.action)).toContain(
+      'ACCOUNT_LOCKED',
+    );
+
+    // Head office issues a temporary PIN: unlocks, then forces a new PIN.
+    const users = await request(server)
+      .get('/v1/users')
+      .set('authorization', admin.auth)
+      .expect(200);
+    const yao = users.body.find((u: { phone: string }) => u.phone === phone);
+    await request(server)
+      .post(`/v1/users/${yao.id}/reset-pin`)
+      .set('authorization', admin.auth)
+      .send({ pin: '111111' })
+      .expect(409);
+    await request(server)
+      .post(`/v1/users/${yao.id}/reset-pin`)
+      .set('authorization', admin.auth)
+      .send({ pin: '730518' })
+      .expect(200);
+    const temp = await request(server)
+      .post('/v1/auth/login')
+      .send({ phone, pin: '730518' })
+      .expect(200);
+    expect(temp.body.user.mustChangePin).toBe(true);
+    const auth = `Bearer ${temp.body.token}`;
+    await request(server)
+      .get('/v1/kiosks')
+      .set('authorization', auth)
+      .expect(403);
+    await request(server)
+      .post('/v1/auth/change-pin')
+      .set('authorization', auth)
+      .send({ currentPin: '730518', newPin: '123456' })
+      .expect(400);
+    const changed = await request(server)
+      .post('/v1/auth/change-pin')
+      .set('authorization', auth)
+      .send({ currentPin: '730518', newPin: '940263' })
+      .expect(200);
+    await request(server)
+      .get('/v1/kiosks')
+      .set('authorization', `Bearer ${changed.body.token}`)
+      .expect(200);
+    // The temporary session was closed when the PIN changed.
+    await request(server).get('/v1/me').set('authorization', auth).expect(401);
+  });
+
+  it('signs out on logout', async () => {
+    const agent = await login(DEMO_USERS.agents[0]);
+    await request(server)
+      .post('/v1/auth/logout')
+      .set('authorization', agent.auth)
+      .expect(200);
+    await request(server)
+      .get('/v1/me')
+      .set('authorization', agent.auth)
+      .expect(401);
+  });
+
+  it('lets head office edit and close a point of sale', async () => {
+    const admin = await login(DEMO_USERS.admin.phone);
+    const agent = await login(DEMO_USERS.agents[4]);
+    const kioskId = agent.body.user.kioskIds[0] as string;
+    const edited = await request(server)
+      .patch(`/v1/kiosks/${kioskId}`)
+      .set('authorization', admin.auth)
+      .send({ name: 'San-Pédro Port Autonome', commune: 'Bardot' })
+      .expect(200);
+    expect(edited.body).toMatchObject({
+      name: 'San-Pédro Port Autonome',
+      commune: 'Bardot',
+      code: 'SPE-POR-01',
+    });
+    await request(server)
+      .patch(`/v1/kiosks/${kioskId}`)
+      .set('authorization', admin.auth)
+      .send({ code: 'ABJ-PLA-01' })
+      .expect(409);
+
+    await request(server)
+      .patch(`/v1/kiosks/${kioskId}`)
+      .set('authorization', admin.auth)
+      .send({ active: false })
+      .expect(200);
+    // A closed point disappears from the agent's list and accepts no operation.
+    const own = await request(server)
+      .get('/v1/kiosks')
+      .set('authorization', agent.auth)
+      .expect(200);
+    expect(own.body).toHaveLength(0);
+    await request(server)
+      .post(`/v1/kiosks/${kioskId}/operations`)
+      .set('authorization', agent.auth)
+      .send({
+        clientId: randomUUID(),
+        type: 'CASH_IN',
+        amount: 1_000,
+        operator: 'WAVE',
+        occurredAt: `${DAY}T13:00:00Z`,
+      })
+      .expect(422);
+    const dash = await request(server)
       .get('/v1/network/dashboard')
       .query({ day: DAY })
+      .set('authorization', admin.auth)
+      .expect(200);
+    expect(dash.body.points).toHaveLength(4);
+    expect(dash.body.closedPoints[0].code).toBe('SPE-POR-01');
+  });
+
+  it('runs an ABM: load, withdrawals dispensed, unload, and platform switch-off', async () => {
+    const admin = await login(DEMO_USERS.admin.phone);
+    const agent = await login(DEMO_USERS.agents[0]);
+    const kioskId = agent.body.user.kioskIds[0] as string;
+    expect(agent.body.user.mustChangePin).toBe(false);
+    const me = await request(server)
+      .get('/v1/me')
       .set('authorization', agent.auth)
-      .expect(403);
+      .expect(200);
+    expect(me.body.platforms.map((p: { code: string }) => p.code)).toContain(
+      'ABM',
+    );
+
+    const sum = async () =>
+      (
+        await request(server)
+          .get(`/v1/kiosks/${kioskId}/summary`)
+          .set('authorization', agent.auth)
+      ).body.balances;
+    const before = await sum();
+    expect(before.MACHINE_ABM).toBeGreaterThan(0);
+    const op = (type: string, amount: number, operator = 'ABM') =>
+      request(server)
+        .post(`/v1/kiosks/${kioskId}/operations`)
+        .set('authorization', agent.auth)
+        .send({
+          clientId: randomUUID(),
+          type,
+          amount,
+          operator,
+          occurredAt: `${DAY}T13:00:00Z`,
+        });
+
+    await op('ABM_DISPENSED', 200_000).expect(201);
+    await op('ABM_LOAD', 100_000).expect(201);
+    await op('ABM_UNLOAD', 50_000).expect(201);
+    // ABM operations do not apply to a wallet, and wallet operations do not apply to an ABM.
+    await op('ABM_LOAD', 1_000, 'ORANGE').expect(422);
+    await op('CASH_IN', 1_000, 'ABM').expect(422);
+    // The machine cannot dispense more than it holds.
+    await op('ABM_DISPENSED', 90_000_000).expect(422);
+
+    const after = await sum();
+    expect(after.MACHINE_ABM).toBe(
+      before.MACHINE_ABM - 200_000 + 100_000 - 50_000,
+    );
+    expect(after.FLOAT_ABM).toBe(before.FLOAT_ABM + 200_000);
+    expect(after.CASH).toBe(before.CASH - 100_000 + 50_000);
+
+    // Head office switches the platform off: agents stop seeing and using it.
+    await request(server)
+      .patch('/v1/platforms/ABM')
+      .set('authorization', admin.auth)
+      .send({ active: false })
+      .expect(200);
+    const me2 = await request(server)
+      .get('/v1/me')
+      .set('authorization', agent.auth)
+      .expect(200);
+    expect(
+      me2.body.platforms.map((p: { code: string }) => p.code),
+    ).not.toContain('ABM');
+    await op('ABM_LOAD', 1_000).expect(422);
+    // And can add a new one.
+    await request(server)
+      .post('/v1/platforms')
+      .set('authorization', admin.auth)
+      .send({ code: 'DJAMO', name: 'Djamo', color: '#111111' })
+      .expect(201);
   });
 
   it('runs a counter day for an agent: serve, retry offline, refuse, reconcile', async () => {
@@ -230,14 +431,6 @@ describe('Kiosk network API (e2e)', () => {
     );
     expect(to2.balances.FLOAT_WAVE).toBe(to.balances.FLOAT_WAVE + 50_000);
     expect(dash2.body.holdings.FLOAT_WAVE).toBe(holdingsBefore);
-
-    // The Abidjan supervisor cannot move float to a point outside Abidjan.
-    const sup = await login(DEMO_USERS.supervisor.phone);
-    await request(server)
-      .post('/v1/transfers')
-      .set('authorization', sup.auth)
-      .send({ ...t, clientId: randomUUID() })
-      .expect(403);
   });
 
   it('lets the admin open a point of sale and hire an agent', async () => {
@@ -258,15 +451,27 @@ describe('Kiosk network API (e2e)', () => {
       .send({
         name: 'Ibrahim Soro',
         phone: '0700000106',
-        pin: '5678',
+        pin: '1234',
+        role: 'AGENT',
+        kioskIds: [k.body.id],
+      })
+      .expect(400); // 4 digits: refused
+    await request(server)
+      .post('/v1/users')
+      .set('authorization', admin.auth)
+      .send({
+        name: 'Ibrahim Soro',
+        phone: '0700000106',
+        pin: '851936',
         role: 'AGENT',
         kioskIds: [k.body.id],
       })
       .expect(201);
     const res = await request(server)
       .post('/v1/auth/login')
-      .send({ phone: '0700000106', pin: '5678' })
+      .send({ phone: '0700000106', pin: '851936' })
       .expect(200);
+    expect(res.body.user.mustChangePin).toBe(true);
     expect(res.body.user.kioskIds).toEqual([k.body.id]);
     expect(res.body.user.pinHash).toBeUndefined();
   });

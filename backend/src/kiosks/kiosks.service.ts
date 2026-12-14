@@ -12,6 +12,7 @@ import {
   assertRole,
   canAccessKiosk,
 } from '../auth/access.js';
+import { AuditService } from '../auth/audit.service.js';
 import { estimateCommission } from '../domain/commission.js';
 import { lowFloatAlerts } from '../domain/float-alerts.js';
 import { checkKyc } from '../domain/kyc.js';
@@ -22,14 +23,21 @@ import {
   postingsFor,
 } from '../domain/ledger.js';
 import { reconcile } from '../domain/reconciliation.js';
-import { AssetAccount, OperationInput } from '../domain/types.js';
+import {
+  AssetAccount,
+  OperationInput,
+  TYPES_BY_KIND,
+  assetAccounts,
+} from '../domain/types.js';
 import {
   Kiosk,
   LedgerStore,
   StoredOperation,
   User,
 } from '../store/ledger-store.js';
-import { CreateKioskDto, OperationDto } from './schemas.js';
+import { CreateKioskDto, OperationDto, UpdateKioskDto } from './schemas.js';
+
+type Meta = { ip?: string };
 
 export type RecordResult =
   | { status: 'recorded'; operation: StoredOperation }
@@ -39,6 +47,8 @@ export interface DayTotals {
   operations: number;
   cashIn: number;
   cashOut: number;
+  /** Cash paid out by ABMs. */
+  abmDispensed: number;
   commission: number;
 }
 
@@ -46,6 +56,7 @@ export const emptyTotals = (): DayTotals => ({
   operations: 0,
   cashIn: 0,
   cashOut: 0,
+  abmDispensed: 0,
   commission: 0,
 });
 
@@ -53,10 +64,11 @@ export const emptyTotals = (): DayTotals => ({
 export class KiosksService {
   constructor(
     private readonly store: LedgerStore,
+    private readonly audit: AuditService,
     @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
 
-  async createKiosk(user: User, dto: CreateKioskDto) {
+  async createKiosk(user: User, dto: CreateKioskDto, meta?: Meta) {
     assertRole(user, 'ADMIN');
     const existing = await this.store.listKiosks(user.companyId);
     if (existing.some((k) => k.code === dto.code)) {
@@ -64,22 +76,66 @@ export class KiosksService {
         `point of sale code ${dto.code} already exists`,
       );
     }
-    return this.store.createKiosk({ ...dto, companyId: user.companyId });
+    const k = await this.store.createKiosk({
+      ...dto,
+      companyId: user.companyId,
+      active: true,
+    });
+    await this.audit.log(user, 'POINT_CREATED', k.code, dto, meta);
+    return k;
   }
 
+  /** Head office edits a point (name, code, region, commune) or closes / reopens it. */
+  async updateKiosk(user: User, id: string, dto: UpdateKioskDto, meta?: Meta) {
+    assertRole(user, 'ADMIN');
+    const before = await this.kiosk(user, id);
+    if (dto.code && dto.code !== before.code) {
+      const clash = (await this.store.listKiosks(user.companyId)).some(
+        (k) => k.code === dto.code,
+      );
+      if (clash)
+        throw new ConflictException(
+          `point of sale code ${dto.code} already exists`,
+        );
+    }
+    const k = await this.store.updateKiosk(id, dto);
+    const action =
+      dto.active === false
+        ? 'POINT_CLOSED'
+        : dto.active === true && !before.active
+          ? 'POINT_REOPENED'
+          : 'POINT_UPDATED';
+    await this.audit.log(user, action, k.code, dto, meta);
+    return k;
+  }
+
+  /** Admin: every point, open or closed. Agent: their open points only. */
   async listKiosks(user: User) {
-    return (await this.store.listKiosks(user.companyId)).filter((k) =>
-      canAccessKiosk(user, k),
+    return (await this.store.listKiosks(user.companyId)).filter(
+      (k) => canAccessKiosk(user, k) && (user.role === 'ADMIN' || k.active),
+    );
+  }
+
+  /** The company's platforms; agents only see active ones. */
+  async platforms(user: User) {
+    return (await this.store.listPlatforms(user.companyId)).filter(
+      (p) => p.active || user.role === 'ADMIN',
     );
   }
 
   async summary(user: User, kioskId: string) {
     const kiosk = await this.kiosk(user, kioskId);
-    const balances = await this.store.balances(kioskId);
+    const all = await this.store.balances(kioskId);
+    const active = (await this.store.listPlatforms(user.companyId)).filter(
+      (p) => p.active,
+    );
+    const balances = Object.fromEntries(
+      assetAccounts(active).map((a) => [a, all[a] ?? 0]),
+    );
     return {
       kiosk,
       balances,
-      alerts: lowFloatAlerts(balances, this.config.lowFloat),
+      alerts: lowFloatAlerts(all, this.config.lowFloat),
     };
   }
 
@@ -91,17 +147,41 @@ export class KiosksService {
     user: User,
     kioskId: string,
     dto: OperationDto,
+    meta?: Meta,
   ): Promise<RecordResult> {
-    await this.kiosk(user, kioskId);
+    const kiosk = await this.kiosk(user, kioskId);
     const input: OperationInput = { ...dto, recordedBy: user.id };
     const existing = await this.store.findOperation(kioskId, input.clientId);
     if (existing) return { status: 'duplicate', operation: existing };
 
+    if (!kiosk.active)
+      throw new UnprocessableEntityException('this point of sale is closed');
     if (
       input.type === 'CAPITAL_DEPOSIT' ||
       input.type === 'CAPITAL_WITHDRAWAL'
     ) {
-      assertRole(user, 'ADMIN', 'SUPERVISOR');
+      assertRole(user, 'ADMIN');
+    }
+    if (input.operator) {
+      const platform = (await this.store.listPlatforms(user.companyId)).find(
+        (p) => p.code === input.operator && p.active,
+      );
+      if (!platform)
+        throw new UnprocessableEntityException(
+          `platform ${input.operator} is not active`,
+        );
+      if (!TYPES_BY_KIND[platform.kind].includes(input.type)) {
+        throw new UnprocessableEntityException(
+          `${input.type} does not apply to ${platform.name}`,
+        );
+      }
+    } else if (
+      input.type !== 'CAPITAL_DEPOSIT' &&
+      input.type !== 'CAPITAL_WITHDRAWAL'
+    ) {
+      throw new UnprocessableEntityException(
+        `${input.type} requires a platform`,
+      );
     }
 
     if (input.operatorRef) {
@@ -160,18 +240,27 @@ export class KiosksService {
       ),
     };
     await this.store.recordOperation(operation, postings);
+    if (input.type.startsWith('CAPITAL') || kyc.required) {
+      await this.audit.log(
+        user,
+        `OPERATION_${input.type}`,
+        kioskId,
+        { amount: input.amount, operator: input.operator },
+        meta,
+      );
+    }
     return { status: 'recorded', operation };
   }
 
   /** Applies a device's offline queue in order; one failure does not stop the rest. */
-  async sync(user: User, kioskId: string, ops: OperationDto[]) {
+  async sync(user: User, kioskId: string, ops: OperationDto[], meta?: Meta) {
     await this.kiosk(user, kioskId);
     const results = [];
     for (const op of [...ops].sort((a, b) =>
       a.occurredAt.localeCompare(b.occurredAt),
     )) {
       try {
-        const r = await this.record(user, kioskId, op);
+        const r = await this.record(user, kioskId, op, meta);
         results.push({ clientId: op.clientId, status: r.status });
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
@@ -190,6 +279,7 @@ export class KiosksService {
     kioskId: string,
     counted: Partial<Record<AssetAccount, number>>,
     post: boolean,
+    meta?: Meta,
   ) {
     await this.kiosk(user, kioskId);
     const result = reconcile(await this.store.balances(kioskId), counted);
@@ -198,6 +288,15 @@ export class KiosksService {
         kioskId,
         result.adjustments,
         'END_OF_DAY_RECONCILIATION',
+      );
+    }
+    if (post) {
+      await this.audit.log(
+        user,
+        'DAY_CLOSED',
+        kioskId,
+        { totalVariance: result.totalVariance },
+        meta,
       );
     }
     return { ...result, posted: post && result.adjustments.length > 0 };
@@ -249,5 +348,6 @@ export function addToTotals(t: DayTotals, o: StoredOperation): void {
   t.operations += 1;
   if (o.type === 'CASH_IN') t.cashIn += o.amount;
   if (o.type === 'CASH_OUT') t.cashOut += o.amount;
+  if (o.type === 'ABM_DISPENSED') t.abmDispensed += o.amount;
   t.commission += o.commissionEstimate;
 }
