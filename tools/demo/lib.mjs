@@ -3,7 +3,7 @@ export const PIN = '582417';
 export async function open(w, h) {
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1, locale: 'fr-FR' });
-  await page.goto('http://localhost:8080/');
+  await page.goto(process.env.DEMO_URL ?? 'http://localhost:8080/');
   await page.waitForTimeout(5000);
   await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
   await page.waitForTimeout(800);

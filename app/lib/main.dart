@@ -11,7 +11,9 @@ import 'session.dart';
 import 'ui.dart';
 
 // Build-time setting:  flutter run --dart-define=API_URL=https://api.example.ci
-const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://localhost:3000');
+// API_URL=same-origin (web only): the server that serves the app is the API (local demo kit).
+const apiSetting = String.fromEnvironment('API_URL', defaultValue: 'http://localhost:3000');
+String get apiUrl => apiSetting == 'same-origin' ? Uri.base.origin : apiSetting;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

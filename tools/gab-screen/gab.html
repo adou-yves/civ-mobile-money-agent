@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Écran GAB (démo)</title>
+<style>
+  :root { --ink:#0f2433; --teal:#0e5a6e; --teal2:#15768c; --mint:#12b886; --amber:#f08c00; --red:#e03131; --bg:#e8ecf0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:#2b3640; color:var(--ink); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .machine { width:100%; max-width:560px; background:#c9d1d8; border-radius:28px; padding:22px; box-shadow: inset 0 2px 0 #e4e9ed, 0 30px 60px rgba(0,0,0,.45); }
+  .brand { display:flex; justify-content:space-between; align-items:center; margin:0 6px 14px; font-weight:800; letter-spacing:1px; color:#33414d; }
+  .brand small { font-weight:600; letter-spacing:0; color:#5d6b77; }
+  .screen { background:linear-gradient(160deg,#0b3c4a,#0e5a6e 60%,#15768c); border-radius:16px; padding:22px; color:#fff; min-height:430px; display:flex; flex-direction:column; gap:12px; border:6px solid #1d262d; }
+  h1 { margin:0; font-size:22px; } h2 { margin:0; font-size:17px; font-weight:600; opacity:.9; }
+  p { margin:0; line-height:1.4; }
+  .muted { opacity:.75; font-size:14px; }
+  button { font:inherit; border:0; border-radius:12px; padding:14px 16px; font-weight:700; cursor:pointer; background:#fff; color:var(--teal); }
+  button.big { font-size:17px; text-align:left; display:flex; justify-content:space-between; align-items:center; }
+  button.ghost { background:transparent; color:#fff; border:1px solid rgba(255,255,255,.5); }
+  button:disabled { opacity:.5; cursor:default; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  input, select { font:inherit; width:100%; padding:12px 14px; border-radius:10px; border:0; font-size:17px; }
+  .code { font-size:34px; letter-spacing:10px; text-align:center; font-weight:800; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { padding:9px 12px; border-radius:999px; background:rgba(255,255,255,.15); color:#fff; font-weight:600; }
+  .chip.on { background:#fff; color:var(--teal); }
+  .notes { display:flex; gap:8px; } .notes button { flex:1; background:#fff7e6; color:#7a4a00; }
+  .total { font-size:30px; font-weight:800; }
+  .ok { background:rgba(18,184,134,.18); border:1px solid rgba(18,184,134,.6); padding:12px; border-radius:12px; }
+  .err { background:rgba(224,49,49,.2); border:1px solid rgba(255,120,120,.7); padding:12px; border-radius:12px; }
+  .qr { background:#fff; color:#111; border-radius:12px; padding:12px; font-family:ui-monospace,monospace; font-size:12px; word-break:break-all; }
+  .slots { display:flex; gap:14px; margin-top:16px; }
+  .slot { flex:1; background:#1d262d; height:16px; border-radius:8px; position:relative; }
+  .slot span { position:absolute; top:22px; left:0; right:0; text-align:center; font-size:12px; color:#33414d; font-weight:700; }
+  .row { display:flex; gap:10px; } .row > * { flex:1; }
+  .spin { width:18px; height:18px; border:3px solid rgba(255,255,255,.3); border-top-color:#fff; border-radius:50%; display:inline-block; animation:r 1s linear infinite; vertical-align:middle; margin-right:8px; }
+  @keyframes r { to { transform:rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="machine">
+  <div class="brand"><span>GAB · DÉMO</span>
+    <select id="machine" style="width:auto;font-size:13px;padding:6px 8px">
+      <option value="GAB-PLA-0001">Plateau (en service)</option>
+      <option value="GAB-COC-0001">Cocody (peu de cash)</option>
+      <option value="GAB-ADJ-0001">Adjamé (en panne)</option>
+    </select>
+  </div>
+  <div class="screen" id="screen"></div>
+  <div class="slots"><div class="slot"><span>Billets</span></div><div class="slot"><span>Carte</span></div></div>
+</div>
+<script>
+// Plays the screen of a deposit-withdrawal machine against the demo API, signed
+// like a real machine's gateway (HMAC-SHA256 of "timestamp.body" with the
+// machine's key). Demo machines' keys are "demo-key-<serial>".
+const WALLETS = { ORANGE: 'Orange Money', MTN: 'MTN MoMo', MOOV: 'Moov Money', WAVE: 'Wave' };
+const METHODS = { ORANGE: ['OTP', 'QR'], MTN: ['PROMPT', 'QR'], MOOV: ['PROMPT'], WAVE: ['QR'] };
+const METHOD_LABEL = { PROMPT: 'Validation sur mon téléphone', OTP: 'Code reçu par SMS', QR: 'QR à scanner' };
+const $ = (id) => document.getElementById(id);
+const screen = $('screen');
+const fmt = (n) => new Intl.NumberFormat('fr-FR').format(n).replace(/ | /g, ' ') + ' F CFA';
+const serial = () => $('machine').value;
+let poll;
+
+async function sign(key, text) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(text));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function call(path, body = {}) {
+  const raw = JSON.stringify(body);
+  const at = new Date().toISOString();
+  const res = await fetch(`/v1/abm/gateway/${path}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-abm-serial': serial(),
+      'x-abm-timestamp': at,
+      'x-abm-signature': await sign(`demo-key-${serial()}`, `${at}.${raw}`),
+    },
+    body: raw,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(french(data, res.status)), { data });
+  return data;
+}
+function french(d, status) {
+  const m = Array.isArray(d.message) ? d.message.join(', ') : `${d.message ?? ''}`;
+  if (status === 429) return 'Trop de codes erronés : réessayez dans quelques minutes.';
+  if (d.code === 'SEE_AGENT') return `Au-delà de ${fmt(d.limit)}, adressez-vous à l’agent : il vous servira avec ce GAB.`;
+  if (d.code === 'WRONG_OTP') return 'Code SMS erroné. Vérifiez le SMS et réessayez.';
+  if (m.startsWith('unknown or expired code')) return 'Code inconnu ou expiré.';
+  if (m.startsWith('no ABM can serve')) return 'Ce GAB ne peut pas servir de client pour le moment.';
+  if (m.startsWith('this machine is not serving')) return 'Ce GAB ne sert pas de client pour le moment.';
+  if (m.startsWith('insufficient balance')) return 'Service momentanément indisponible pour ce portefeuille. Voyez l’agent.';
+  if (m.includes('does not hold enough cash')) return 'Le GAB n’a pas assez de billets pour ce montant.';
+  if (m.includes('pays multiples of')) return `Montant non disponible : multiples de ${fmt(Number(m.split(' ').at(-2)))}.`;
+  if (m.includes('QR code not recognised')) return 'QR non reconnu : saisissez votre numéro.';
+  if (m.includes('10-digit')) return 'Saisissez un numéro à 10 chiffres.';
+  if (status === 401) return 'Signature refusée (clé du GAB).';
+  return m || `Erreur ${status}`;
+}
+function view(html) { clearInterval(poll); screen.innerHTML = html; }
+const err = (e) => `<p class="err">${e.message}</p>`;
+
+function home(msg = '') {
+  view(`<h1>Bienvenue</h1><h2>Que souhaitez-vous faire ?</h2>${msg}
+    <button class="big" onclick="codeScreen()">J’ai un code agent <span>›</span></button>
+    <button class="big" onclick="selfScreen('DEPOSIT')">Dépôt mobile money <span>›</span></button>
+    <button class="big" onclick="selfScreen('WITHDRAWAL')">Retrait mobile money <span>›</span></button>
+    <p class="muted">Sans agent : jusqu’à 99 999 F CFA. Au-delà, l’agent vous sert avec ce GAB.</p>`);
+}
+
+// ----- Agent's code -----
+function codeScreen(e) {
+  view(`<h1>Code agent</h1><h2>Tapez le code à 6 chiffres remis par l’agent</h2>
+    <input id="code" class="code" inputmode="numeric" maxlength="6" autofocus>
+    ${e ? err(e) : ''}
+    <div class="row"><button class="ghost" onclick="home()">Annuler</button><button onclick="redeem()">Valider</button></div>`);
+  $('code').focus();
+}
+async function redeem() {
+  try {
+    const job = await call('orders/redeem', { code: $('code').value.trim() });
+    job.kind === 'DEPOSIT' ? insertNotes(job, job.amount, 'code') : payNotes(job);
+  } catch (e) { codeScreen(e); }
+}
+
+// ----- Notes -----
+function insertNotes(job, max, via) {
+  let total = 0;
+  const draw = (e) => view(`<h1>Insérez vos billets</h1>
+    <h2>${job.wallet} · jusqu’à ${fmt(max)}</h2>
+    <div class="total">${fmt(total)}</div>
+    <div class="notes">${[1000, 2000, 5000, 10000].map((v) => `<button onclick="window.addNote(${v})" ${total + v > max ? 'disabled' : ''}>+ ${v / 1000} 000</button>`).join('')}</div>
+    ${e ? err(e) : ''}
+    <div class="row"><button class="ghost" onclick="window.giveUp()">Annuler</button><button onclick="window.done()" ${total ? '' : 'disabled'}>Terminer le dépôt</button></div>`);
+  window.addNote = (v) => { total += v; draw(); };
+  window.giveUp = async () => {
+    try { if (via === 'self') await call(`self/${job.id}/cancel`); else await call(`orders/${job.id}/complete`, { ok: false, message: 'Client parti' }); } catch {}
+    home('<p class="muted">Opération annulée.</p>');
+  };
+  window.done = async () => {
+    try {
+      const r = await call(`orders/${job.id}/complete`, { ok: true, amount: total });
+      view(`<h1>Dépôt reçu</h1><div class="total">${fmt(total)}</div>
+        <p class="ok">${r.status === 'DONE' ? `Votre compte ${job.wallet} est crédité (réf. ${r.sentRef}).` : 'L’agent vous envoie la monnaie électronique dans un instant.'}</p>
+        <button onclick="home()">Terminer</button>`);
+    } catch (e) { draw(e); }
+  };
+  draw();
+}
+function payNotes(job) {
+  view(`<h1>Retrait</h1><div class="total">${fmt(job.amount)}</div><p><span class="spin"></span>Comptage des billets…</p>`);
+  setTimeout(async () => {
+    try {
+      await call(`orders/${job.id}/complete`, { ok: true });
+      view(`<h1>Prenez vos billets</h1><div class="total">${fmt(job.amount)}</div>
+        <p class="ok">Retrait ${job.wallet} effectué. Merci.</p><button onclick="home()">Terminer</button>`);
+    } catch (e) { view(`<h1>Retrait</h1>${err(e)}<button onclick="home()">Retour</button>`); }
+  }, 1500);
+}
+
+// ----- Self-service -----
+function selfScreen(kind, e, keep = {}) {
+  const op = keep.operator ?? 'ORANGE';
+  const deposit = kind === 'DEPOSIT';
+  view(`<h1>${deposit ? 'Dépôt' : 'Retrait'} mobile money</h1>
+    <h2>Votre portefeuille</h2>
+    <div class="chips">${Object.entries(WALLETS).map(([c, n]) => `<button class="chip ${c === op ? 'on' : ''}" onclick="window.pick('${c}')">${n}</button>`).join('')}</div>
+    <h2>Votre numéro, ou le QR de votre application</h2>
+    <input id="who" placeholder="Numéro, ou contenu du QR (ex. tel:+2250707070707)" value="${keep.who ?? ''}">
+    <p class="muted">Sur un vrai GAB, le lecteur scanne le QR de votre application ; ici, collez son contenu.</p>
+    ${deposit ? '' : `<h2>Montant</h2><input id="amount" inputmode="numeric" placeholder="20 000" value="${keep.amount ?? ''}">
+      <h2>Paiement</h2><div class="chips">${METHODS[op].map((m, i) => `<button class="chip ${(keep.method ?? METHODS[op][0]) === m ? 'on' : ''}" onclick="window.method('${m}')">${METHOD_LABEL[m]}</button>`).join('')}</div>`}
+    ${e ? err(e) : ''}
+    <div class="row"><button class="ghost" onclick="home()">Annuler</button><button onclick="window.go()">Continuer</button></div>`);
+  const state = () => ({ operator: op, who: $('who').value, amount: $('amount')?.value, method: keep.method });
+  window.pick = (c) => selfScreen(kind, null, { ...state(), operator: c, method: undefined });
+  window.method = (m) => selfScreen(kind, null, { ...state(), method: m });
+  window.go = async () => {
+    const s = state();
+    const who = s.who.replace(/\s/g, '');
+    const id = /^(\+225)?0\d{9}$/.test(who) ? { msisdn: who } : { qr: s.who };
+    try {
+      const r = await call('self/start', {
+        kind, operator: op, ...id,
+        ...(deposit ? {} : { amount: Number(String(s.amount).replace(/\D/g, '')), payMethod: s.method ?? METHODS[op][0] }),
+      });
+      deposit ? insertNotes(r, r.amount, 'self') : waitPayment(r);
+    } catch (err2) { selfScreen(kind, err2, s); }
+  };
+}
+function waitPayment(r, e) {
+  const p = r.payment;
+  view(`<h1>Paiement de ${fmt(r.amount)}</h1>
+    ${p.method === 'QR' ? `<p>Scannez ce QR avec votre application ${r.wallet} et validez.</p><div class="qr">${p.qrPayload}</div><p class="muted"><span class="spin"></span>En attente de votre validation… (démo : validée automatiquement)</p>` : ''}
+    ${p.method === 'PROMPT' ? `<p><span class="spin"></span>Une demande de paiement est envoyée sur votre téléphone. Validez-la avec votre code secret ${r.wallet}.</p><p class="muted">Démo : validée automatiquement dans quelques secondes.</p>` : ''}
+    ${p.method === 'OTP' ? `<p>${r.wallet} vous a envoyé un code par SMS. Tapez-le :</p><input id="otp" class="code" inputmode="numeric" maxlength="8">${p.demoOtp ? `<p class="muted">Démo : le SMS contient ${p.demoOtp}</p>` : ''}<button onclick="window.otp()">Valider</button>` : ''}
+    ${e ? err(e) : ''}
+    <button class="ghost" onclick="window.stop()">Annuler</button>`);
+  window.stop = async () => { try { await call(`self/${r.id}/cancel`); } catch {} home('<p class="muted">Retrait annulé : rien n’a été débité.</p>'); };
+  window.otp = async () => {
+    try { const s = await call(`self/${r.id}/otp`, { otp: $('otp').value.trim() }); next(s); }
+    catch (e2) { waitPayment(r, e2); }
+  };
+  const next = (s) => {
+    if (s.status === 'AT_MACHINE') payNotes({ ...s, amount: r.amount, wallet: r.wallet });
+    else if (s.status !== 'AWAITING_PAYMENT') view(`<h1>Paiement refusé</h1><p class="err">${s.payment?.failure === 'wrong code' ? 'Trop de codes erronés.' : 'Le paiement n’a pas abouti.'} Rien n’a été débité.</p><button onclick="home()">Retour</button>`);
+  };
+  if (p.method !== 'OTP') poll = setInterval(async () => { try { next(await call(`self/${r.id}/status`)); } catch {} }, 2000);
+}
+$('machine').onchange = () => home();
+home();
+</script>
+</body>
+</html>

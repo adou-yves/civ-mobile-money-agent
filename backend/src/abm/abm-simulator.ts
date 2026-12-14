@@ -162,7 +162,14 @@ export class AbmSimulator implements OnApplicationShutdown {
           report.dispensedCounter += amount;
         }
       }
-      const res = await this.abm.heartbeat(d, report, now);
+      // Notes paid through the HTTP gateway (tools/demo GAB screen) are in the
+      // machine's counter too, as on a real machine.
+      const fresh = await this.store.get(d.id);
+      report.dispensedCounter = Math.max(
+        report.dispensedCounter,
+        fresh?.lastCounter ?? 0,
+      );
+      const res = await this.abm.heartbeat(fresh ?? d, report, now);
       for (const c of res.commands) {
         const fresh = (await this.store.get(d.id))!;
         const r = structuredClone(fresh.report!);
