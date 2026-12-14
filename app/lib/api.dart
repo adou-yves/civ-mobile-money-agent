@@ -46,6 +46,10 @@ class ApiException implements Exception {
       _ when raw.startsWith('the machine takes notes only') => 'Le GAB ne prend que des billets : multiple de 1 000 F',
       _ when raw.startsWith('operator reference ') => 'Cette référence opérateur est déjà enregistrée',
       'this operation can no longer be cancelled' => 'Cette opération ne peut plus être annulée',
+      'wrong SMS code' => 'Code erroné : redemandez au client le code reçu par SMS',
+      'no SMS code expected for this operation' => 'Aucun code SMS attendu pour cette opération',
+      _ when raw.contains(' does not offer ') => 'Ce portefeuille ne propose pas ce mode de paiement',
+      'only a paid withdrawal gets a new code' => 'Seul un retrait déjà payé peut recevoir un nouveau code',
       _ => raw,
     };
   }
@@ -125,6 +129,10 @@ class Api implements SyncApi {
 
   Future<List<Map<String, dynamic>>> machineOrders(String kioskId) async =>
       (await _get('/kiosks/$kioskId/machine-orders') as List).cast<Map<String, dynamic>>();
+
+  /// Payment methods each wallet offers, self-service limit, automatic transfers.
+  Future<Map<String, dynamic>> machineOrderOptions(String kioskId) async =>
+      (await _get('/kiosks/$kioskId/machine-orders/options') as Map).cast<String, dynamic>();
 
   Future<Map<String, dynamic>> machineOrder(String kioskId, String id) async =>
       (await _get('/kiosks/$kioskId/machine-orders/$id') as Map).cast<String, dynamic>();

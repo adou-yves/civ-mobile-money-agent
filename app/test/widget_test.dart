@@ -104,7 +104,8 @@ void main() {
 
   test('machine deposits and withdrawals read in plain French', () {
     expect(orderStatusLabel('DEPOSIT', 'TO_SEND').$1, 'Billets reçus : envoyez la monnaie');
-    expect(orderStatusLabel('WITHDRAWAL', 'FAILED').$1, 'Billets non remis par le GAB');
+    expect(orderStatusLabel('WITHDRAWAL', 'FAILED').$1, 'Retrait non abouti');
+    expect(orderStatusLabel('WITHDRAWAL', 'AWAITING_PAYMENT').$1, 'Paiement du client en attente');
     expect(orderStatusLabel('WITHDRAWAL', 'CANCELLED').$1, 'Annulé, client remboursé');
     expect(machineReasonLabel('FAULT'), 'Le GAB est en panne');
     expect(abmEventLabel('CODE_WITHDRAWAL'), 'Retrait avec code agent');
@@ -116,5 +117,12 @@ void main() {
       ApiException(422, '{"message":"the ABM at this point serves this operation: give the customer a code"}').message,
       'Le GAB du point sert cette opération : donnez un code au client',
     );
+  });
+
+  test('reads the customer number from a wallet app QR', () {
+    expect(phoneFromQr('tel:+2250707070707'), '0707070707');
+    expect(phoneFromQr('momo://pay?to=%2B2250102030405'), '0102030405');
+    expect(phoneFromQr('{"msisdn":"05 05 05 05 05"}'), '0505050505');
+    expect(phoneFromQr('https://pay.wave.com/m/M_abc'), isNull);
   });
 }

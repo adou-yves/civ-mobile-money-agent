@@ -372,7 +372,10 @@ class _OrderRow extends StatelessWidget {
     final kind = order['kind'] as String;
     final wallet = Platforms.byCode(order['operator'] as String?);
     final (label, color) = orderStatusLabel(kind, order['status'] as String);
-    final title = '${kind == 'DEPOSIT' ? 'Dépôt' : 'Retrait'} ${formatXof((order['amount'] as num).toInt())}';
+    final self = order['channel'] == 'SELF';
+    final title =
+        '${kind == 'DEPOSIT' ? 'Dépôt' : 'Retrait'} ${formatXof((order['amount'] as num).toInt())}'
+        '${self ? ' · libre-service' : ''}';
     return Semantics(
       button: true,
       label: '$title, $label',

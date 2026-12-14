@@ -186,6 +186,8 @@ String abmEventLabel(String kind) {
     'DISPENSED' => 'Retraits par carte bancaire',
     'CODE_DEPOSIT' => 'Dépôt avec code agent',
     'CODE_WITHDRAWAL' => 'Retrait avec code agent',
+    'SELF_DEPOSIT' => 'Dépôt en libre-service',
+    'SELF_WITHDRAWAL' => 'Retrait en libre-service',
     'CODE_REFUSED' => 'Code erroné saisi',
     'CODES_LOCKED' => 'Saisie des codes bloquée (trop d’erreurs)',
     'ORDER_FAILED_DEPOSIT' => 'Dépôt non abouti',
@@ -212,13 +214,14 @@ String abmCommandLabel(String type) => switch (type) {
 
 /// A deposit or withdrawal at the machine, in the agent's words, with its colour.
 (String, int) orderStatusLabel(String kind, String status) => switch (status) {
+  'AWAITING_PAYMENT' => ('Paiement du client en attente', 0xFFF08C00),
   'WAITING' => ('Code remis, client attendu au GAB', 0xFF15768C),
   'AT_MACHINE' => ('Client au GAB', 0xFF15768C),
   'TO_SEND' => ('Billets reçus : envoyez la monnaie', 0xFFF08C00),
   'DONE' => ('Terminé', 0xFF12B886),
   'CANCELLED' => kind == 'WITHDRAWAL' ? ('Annulé, client remboursé', 0xFF6B7785) : ('Annulé', 0xFF6B7785),
   'EXPIRED' => kind == 'WITHDRAWAL' ? ('Code expiré : billets non remis', 0xFFE03131) : ('Code expiré', 0xFF6B7785),
-  'FAILED' => kind == 'WITHDRAWAL' ? ('Billets non remis par le GAB', 0xFFE03131) : ('Dépôt non abouti', 0xFF6B7785),
+  'FAILED' => kind == 'WITHDRAWAL' ? ('Retrait non abouti', 0xFFE03131) : ('Dépôt non abouti', 0xFF6B7785),
   _ => (status, 0xFF6B7785),
 };
 
@@ -231,3 +234,27 @@ String machineReasonLabel(String? reason) => switch (reason) {
   'NOT_CONNECTED' => 'Le GAB n’est pas encore connecté',
   _ => 'Le GAB est indisponible',
 };
+
+/// How the customer pays the e-money for a withdrawal, as the operators offer it.
+String payMethodLabel(String method) => switch (method) {
+  'PROMPT' => 'Validation sur son téléphone',
+  'OTP' => 'Code reçu par SMS',
+  'QR' => 'QR à scanner',
+  'REF' => 'Déjà envoyé (réf. SMS)',
+  _ => method,
+};
+
+/// Fallback when the server's options cannot be read (offline).
+const payMethodsByOperator = {
+  'ORANGE': ['OTP', 'QR'],
+  'MTN': ['PROMPT', 'QR'],
+  'MOOV': ['PROMPT'],
+  'WAVE': ['QR'],
+};
+
+/// Reads a customer's Ivorian number from the QR shown in their wallet app
+/// (tel: link, URL, JSON...). Same rule as the server.
+String? phoneFromQr(String payload) {
+  final m = RegExp(r'(?:\+?225)?(0\d{9})(?!\d)').firstMatch(payload.replaceAll(RegExp(r'[\s.-]'), ''));
+  return m?.group(1);
+}

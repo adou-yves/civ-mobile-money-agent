@@ -415,6 +415,13 @@ export class AbmService {
     const codeWithdrawalsToday = sum(
       (o) => o.type === 'CASH_OUT' && o.viaMachine === d.platformCode,
     );
+    // Customers who served themselves at the machine (no agent).
+    const selfServiceToday = sum(
+      (o) =>
+        o.viaMachine === d.platformCode &&
+        o.recordedBy.startsWith(DEVICE_ACTOR) &&
+        (o.type === 'CASH_IN' || o.type === 'CASH_OUT'),
+    );
     const pending = (await this.abm.commands(d.id)).filter(
       (c) => c.status === 'PENDING' || c.status === 'SENT',
     ).length;
@@ -450,6 +457,8 @@ export class AbmService {
       codeDepositsToday,
       /** Customers' mobile money withdrawals paid by the machine with an agent's code. */
       codeWithdrawalsToday,
+      /** Part of the two above done by customers alone at the machine. */
+      selfServiceToday,
       lowCashThreshold: this.lowCashFor(d.platformCode),
       pendingCommands: pending,
     };

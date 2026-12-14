@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../api.dart';
@@ -9,6 +10,7 @@ import '../kiosk_state.dart';
 import '../models.dart';
 import '../ui.dart';
 import 'record_screen.dart' show idRequiredFromXof;
+import 'scan_screen.dart';
 
 /// Deposit or withdrawal served by the point's ABM: the agent prepares it and
 /// gives the customer a code; the machine takes or pays the notes. The agent
@@ -36,10 +38,43 @@ class _MachineOrderScreenState extends State<MachineOrderScreen> {
   bool _busy = false;
   String? _error;
 
+  /// Withdrawal: how the customer pays the e-money (REF: already sent, SMS reference).
+  String? _method;
+  Map<String, dynamic>? _options;
+
   bool get _deposit => widget.kind == 'DEPOSIT';
   int get _amountValue => parseAmount(_amount.text);
   bool get _needsId => _amountValue >= idRequiredFromXof;
   int get _note => (widget.state.machine['smallestNote'] as num?)?.toInt() ?? 5000;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state.api
+        .machineOrderOptions(widget.state.kioskId)
+        .then((o) => mounted ? setState(() => _options = o) : null)
+        .ignore();
+  }
+
+  /// Methods the selected wallet offers, then "already sent".
+  List<String> get _methods {
+    final code = _wallet?.code ?? '';
+    final fromServer = ((_options?['methods'] as Map?)?[code] as Map?)?['pay'] as List?;
+    return [...(fromServer?.cast<String>() ?? payMethodsByOperator[code] ?? const []), 'REF'];
+  }
+
+  String get _payMethod => _methods.contains(_method) ? _method! : _methods.first;
+
+  bool get _autoPayout {
+    final code = _wallet?.code ?? '';
+    final v = ((_options?['methods'] as Map?)?[code] as Map?)?['payout'];
+    return v == true || (v == null && payMethodsByOperator.containsKey(code));
+  }
+
+  Future<void> _scan() async {
+    final phone = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const ScanScreen()));
+    if (phone != null && mounted) setState(() => _phone.text = phone);
+  }
 
   @override
   void dispose() {
@@ -61,7 +96,8 @@ class _MachineOrderScreenState extends State<MachineOrderScreen> {
         'kind': widget.kind,
         'operator': _wallet!.code,
         'amount': _amountValue,
-        if (!_deposit) 'operatorRef': _ref.text.trim(),
+        if (!_deposit && _payMethod == 'REF') 'operatorRef': _ref.text.trim(),
+        if (!_deposit && _payMethod != 'REF') 'payMethod': _payMethod,
         'customer': {
           'phone': _phone.text.trim(),
           if (_needsId) 'idType': _idType,
@@ -103,14 +139,21 @@ class _MachineOrderScreenState extends State<MachineOrderScreen> {
                 children: [
                   _Steps(
                     steps: _deposit
-                        ? const [
+                        ? [
                             'Vous générez un code',
                             'Le client met ses billets dans le GAB',
-                            'Vous envoyez la monnaie électronique',
+                            _autoPayout
+                                ? 'La monnaie électronique part automatiquement sur son compte'
+                                : 'Vous envoyez la monnaie électronique',
                           ]
-                        : const [
-                            'Le client vous envoie la monnaie électronique',
-                            'Vous saisissez la référence du SMS et générez un code',
+                        : [
+                            switch (_payMethod) {
+                              'QR' => 'Le client scanne le QR affiché et valide le paiement',
+                              'OTP' => 'Le client vous donne le code reçu par SMS',
+                              'PROMPT' => 'Le client valide la demande sur son téléphone',
+                              _ => 'Le client vous envoie la monnaie, vous saisissez la référence',
+                            },
+                            'Vous lui remettez le code du GAB',
                             'Le GAB remet les billets au client',
                           ],
                   ),
@@ -182,10 +225,33 @@ class _MachineOrderScreenState extends State<MachineOrderScreen> {
                     decoration: InputDecoration(
                       labelText: _deposit ? 'Numéro à créditer' : 'Téléphone du client',
                       prefixText: '+225 ',
+                      suffixIcon: IconButton(
+                        tooltip: 'Scanner le QR du client',
+                        icon: const Icon(Icons.qr_code_scanner),
+                        onPressed: _scan,
+                      ),
                     ),
                     validator: (v) => RegExp(r'^\d{10}$').hasMatch(v?.trim() ?? '') ? null : '10 chiffres',
                   ),
                   if (!_deposit) ...[
+                    const SizedBox(height: 20),
+                    const Text('PAIEMENT PAR LE CLIENT', style: label),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final m in _methods)
+                          ChoiceChip(
+                            label: Text(payMethodLabel(m)),
+                            showCheckmark: false,
+                            selected: _payMethod == m,
+                            onSelected: (_) => setState(() => _method = m),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (!_deposit && _payMethod == 'REF') ...[
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _ref,
@@ -228,8 +294,13 @@ class _MachineOrderScreenState extends State<MachineOrderScreen> {
                   const SizedBox(height: 24),
                   FilledButton.icon(
                     onPressed: _busy || _wallet == null ? null : _create,
-                    icon: const Icon(Icons.pin_outlined),
-                    label: Text(_amountValue > 0 ? 'Générer le code · ${formatXof(_amountValue)}' : 'Générer le code'),
+                    icon: Icon(!_deposit && _payMethod != 'REF' ? Icons.request_quote_outlined : Icons.pin_outlined),
+                    label: Text(
+                      [
+                        !_deposit && _payMethod != 'REF' ? 'Demander le paiement' : 'Générer le code',
+                        if (_amountValue > 0) formatXof(_amountValue),
+                      ].join(' · '),
+                    ),
                   ),
                 ],
               ),
@@ -256,6 +327,7 @@ class _OrderScreenState extends State<OrderScreen> {
   late Map<String, dynamic> o = widget.order;
   Timer? _timer;
   final _sentRef = TextEditingController();
+  final _otp = TextEditingController();
   bool _busy = false;
   String? _error;
 
@@ -273,12 +345,13 @@ class _OrderScreenState extends State<OrderScreen> {
   void dispose() {
     _timer?.cancel();
     _sentRef.dispose();
+    _otp.dispose();
     widget.state.refresh().ignore();
     super.dispose();
   }
 
   Future<void> _poll() async {
-    if (_status != 'WAITING' && _status != 'AT_MACHINE') return;
+    if (!const ['AWAITING_PAYMENT', 'WAITING', 'AT_MACHINE'].contains(_status)) return;
     try {
       final next = await widget.state.api.machineOrder(widget.state.kioskId, _id);
       if (mounted) setState(() => o = next);
@@ -313,7 +386,11 @@ class _OrderScreenState extends State<OrderScreen> {
     final phone = o['customerPhone'] as String?;
     final code = o['code'] as String?;
     final expires = DateFormat.Hm('fr').format(DateTime.parse(o['expiresAt'] as String).toLocal());
+    final payment = (o['payment'] as Map?)?.cast<String, dynamic>();
+    final paid = o['operatorRef'] != null;
+    final self = o['channel'] == 'SELF';
     final stepsDone = switch (_status) {
+      'AWAITING_PAYMENT' => 0,
       'WAITING' => 1,
       'AT_MACHINE' => 1,
       'TO_SEND' => 2,
@@ -350,7 +427,13 @@ class _OrderScreenState extends State<OrderScreen> {
                                 style: const TextStyle(color: Brand.muted),
                               ),
                               const SizedBox(height: 6),
-                              Pill(statusText.split(' : ').first, Color(statusColor)),
+                              Wrap(
+                                spacing: 6,
+                                children: [
+                                  Pill(statusText.split(' : ').first, Color(statusColor)),
+                                  if (self) const Pill('Libre-service', Brand.primary),
+                                ],
+                              ),
                             ],
                           ),
                         ),
@@ -359,6 +442,19 @@ class _OrderScreenState extends State<OrderScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                if (_status == 'AWAITING_PAYMENT' && payment != null) ...[
+                  _PaymentCard(
+                    payment: payment,
+                    walletName: wallet?.name ?? '${o['operator']}',
+                    phone: _phoneFmt(phone ?? ''),
+                    amount: amount,
+                    otp: _otp,
+                    busy: _busy,
+                    onOtp: () => _act('otp', {'otp': _otp.text.trim()}),
+                    onChanged: () => setState(() {}),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (code != null) ...[
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
@@ -417,7 +513,15 @@ class _OrderScreenState extends State<OrderScreen> {
                             'Envoyez ${formatXof(cash ?? amount)} ${wallet?.name ?? ''} au ${_phoneFmt(phone ?? '')}, '
                             'puis saisissez la référence de l’envoi.',
                           ),
-                          if (cash != null && cash < amount)
+                          if (o['message'] != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Text(
+                                'L’envoi automatique n’a pas abouti : envoyez-la vous-même.',
+                                style: const TextStyle(color: Brand.danger, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          if (!self && cash != null && cash < amount)
                             Padding(
                               padding: const EdgeInsets.only(top: 6),
                               child: Text(
@@ -449,12 +553,23 @@ class _OrderScreenState extends State<OrderScreen> {
                       title: const Text('Opération terminée', style: TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text(
                         _deposit
-                            ? 'Billets dans le GAB, monnaie envoyée (réf. ${o['sentRef'] ?? '-'}).'
-                            : 'Billets remis par le GAB (réf. client ${o['operatorRef'] ?? '-'}).',
+                            ? (o['autoSent'] == true
+                                  ? 'Billets dans le GAB (${formatXof(cash ?? amount)}), monnaie envoyée automatiquement '
+                                        'sur le compte du client (réf. ${o['sentRef'] ?? '-'}).'
+                                  : 'Billets dans le GAB, monnaie envoyée (réf. ${o['sentRef'] ?? '-'}).')
+                            : 'Billets remis par le GAB (paiement du client réf. ${o['operatorRef'] ?? '-'}).',
                       ),
                     ),
                   ),
-                if (!_deposit && (_status == 'EXPIRED' || _status == 'FAILED'))
+                if (!_deposit && !paid && (_status == 'EXPIRED' || _status == 'FAILED' || _status == 'CANCELLED'))
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.info_outline, color: Brand.muted),
+                      title: Text(_status == 'FAILED' ? 'Paiement refusé ou non validé' : statusText),
+                      subtitle: const Text('Le client n’a rien payé et le GAB n’a rien remis. Recommencez si besoin.'),
+                    ),
+                  ),
+                if (!_deposit && paid && (_status == 'EXPIRED' || _status == 'FAILED'))
                   Card(
                     color: const Color(0xFFFFF0F0),
                     child: Padding(
@@ -465,7 +580,7 @@ class _OrderScreenState extends State<OrderScreen> {
                           Text(statusText, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                           const SizedBox(height: 4),
                           Text(
-                            'Le client vous a déjà envoyé ${formatXof(amount)}. Donnez-lui un nouveau code, '
+                            'Le client a déjà payé ${formatXof(amount)}. Donnez-lui un code pour le GAB, '
                             'ou renvoyez-lui sa monnaie puis annulez.',
                           ),
                           if (o['message'] != null)
@@ -499,17 +614,19 @@ class _OrderScreenState extends State<OrderScreen> {
                     _Steps(
                       done: stepsDone,
                       steps: _deposit
-                          ? const [
-                              'Code remis au client',
+                          ? [
+                              self ? 'Client identifié au GAB' : 'Code remis au client',
                               'Billets déposés dans le GAB',
-                              'Monnaie électronique envoyée',
+                              o['autoSent'] == true
+                                  ? 'Monnaie envoyée automatiquement'
+                                  : 'Monnaie électronique envoyée',
                             ]
                           : [
-                              'Monnaie reçue (réf. ${o['operatorRef'] ?? '-'})',
-                              'Code remis au client',
+                              paid ? 'Monnaie reçue (réf. ${o['operatorRef']})' : 'Paiement du client',
+                              self ? 'Client au GAB' : 'Code remis au client',
                               'Billets remis par le GAB',
                             ],
-                      startAt: _deposit ? 0 : 1,
+                      startAt: _deposit || !paid ? 0 : 1,
                     ),
                   ],
                 ),
@@ -520,17 +637,113 @@ class _OrderScreenState extends State<OrderScreen> {
                     style: const TextStyle(color: Brand.danger, fontWeight: FontWeight.w600),
                   ),
                 ],
-                if (_status == 'WAITING') ...[
+                if (_status == 'WAITING' || (_status == 'AWAITING_PAYMENT' && !self)) ...[
                   const SizedBox(height: 16),
                   OutlinedButton(
                     onPressed: _busy ? null : () => _act('cancel'),
-                    child: Text(_deposit ? 'Annuler le code' : 'Annuler (renvoyer la monnaie au client)'),
+                    child: Text(_deposit || !paid ? 'Annuler' : 'Annuler (renvoyer la monnaie au client)'),
                   ),
                 ],
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Withdrawal: the customer is paying the e-money through their operator.
+class _PaymentCard extends StatelessWidget {
+  const _PaymentCard({
+    required this.payment,
+    required this.walletName,
+    required this.phone,
+    required this.amount,
+    required this.otp,
+    required this.busy,
+    required this.onOtp,
+    required this.onChanged,
+  });
+  final Map<String, dynamic> payment;
+  final String walletName;
+  final String phone;
+  final int amount;
+  final TextEditingController otp;
+  final bool busy;
+  final VoidCallback onOtp;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final method = payment['method'] as String;
+    final qr = payment['qrPayload'] as String?;
+    final demo = payment['demoOtp'] as String?;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(switch (method) {
+              'QR' => 'Le client scanne ce QR avec son application $walletName',
+              'OTP' => 'Code envoyé par SMS au $phone',
+              _ => 'Demande de paiement envoyée au $phone',
+            }, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(switch (method) {
+              'QR' => 'Il vérifie le montant (${formatXof(amount)}) et valide avec son code secret.',
+              'OTP' => 'Le client vous dit le code qu’il a reçu de $walletName.',
+              _ => 'Le client valide ${formatXof(amount)} sur son téléphone avec son code secret.',
+            }, style: const TextStyle(color: Brand.muted)),
+            const SizedBox(height: 12),
+            if (method == 'QR' && qr != null)
+              Center(
+                child: Semantics(
+                  label: 'QR de paiement',
+                  child: QrImageView(data: qr, size: 220, backgroundColor: Colors.white),
+                ),
+              ),
+            if (method == 'OTP') ...[
+              TextField(
+                controller: otp,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                maxLength: 8,
+                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, letterSpacing: 6),
+                decoration: const InputDecoration(labelText: 'Code reçu par le client', counterText: ''),
+                onChanged: (_) => onChanged(),
+              ),
+              if (demo != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Démo : le client a reçu $demo',
+                    style: const TextStyle(color: Brand.muted, fontSize: 12),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: busy || otp.text.trim().length < 4 ? null : onOtp,
+                child: const Text('Valider le code'),
+              ),
+            ],
+            if (method != 'OTP')
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                  SizedBox(width: 10),
+                  Text('En attente de la validation du client…'),
+                ],
+              ),
+            if (payment['failure'] != null && method == 'OTP')
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('Code erroné : redemandez-le au client.', style: TextStyle(color: Brand.danger)),
+              ),
+          ],
+        ),
       ),
     );
   }

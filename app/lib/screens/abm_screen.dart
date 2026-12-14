@@ -286,8 +286,9 @@ class _AbmDetailScreenState extends State<AbmDetailScreen> {
                     Section(
                       title: "Aujourd'hui",
                       children: [
-                        _row('Dépôts avec code agent', m['codeDepositsToday'] as int?),
-                        _row('Retraits avec code agent', m['codeWithdrawalsToday'] as int?),
+                        _row('Dépôts mobile money', m['codeDepositsToday'] as int?),
+                        _row('Retraits mobile money', m['codeWithdrawalsToday'] as int?),
+                        _row('dont libre-service (sans agent)', m['selfServiceToday'] as int?),
                         _row('Retraits par carte bancaire', m['dispensedToday'] as int?),
                       ],
                     ),
