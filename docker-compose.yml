@@ -1,0 +1,20 @@
+# Local development services. The backend currently runs on its in-memory
+# store; Postgres and Redis are here for the persistence and jobs work next.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: civmm
+      POSTGRES_PASSWORD: civmm
+      POSTGRES_DB: civmm
+    ports: ["5432:5432"]
+    volumes:
+      - ./backend/db/migrations:/docker-entrypoint-initdb.d:ro
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+  backend:
+    build: ./backend
+    env_file: ./backend/.env.example
+    ports: ["3000:3000"]
+    depends_on: [postgres, redis]
