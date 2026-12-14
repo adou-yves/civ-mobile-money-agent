@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AbmGatewayController } from '../abm/abm-gateway.controller.js';
 import { AbmController } from '../abm/abm.controller.js';
+import { AbmOrdersController } from '../abm/abm-orders.controller.js';
+import { AbmOrdersService } from '../abm/abm-orders.service.js';
 import { AbmService } from '../abm/abm.service.js';
 import { AbmSimulator } from '../abm/abm-simulator.js';
 import { AbmStore, InMemoryAbmStore } from '../abm/abm-store.js';
@@ -23,6 +25,7 @@ import { KiosksService } from './kiosks.service.js';
   controllers: [
     AbmController,
     AbmGatewayController,
+    AbmOrdersController,
     AuthController,
     KiosksController,
     NetworkController,
@@ -31,6 +34,7 @@ import { KiosksService } from './kiosks.service.js';
   ],
   providers: [
     AbmService,
+    AbmOrdersService,
     AbmSimulator,
     { provide: AbmStore, useClass: InMemoryAbmStore },
     AuthService,

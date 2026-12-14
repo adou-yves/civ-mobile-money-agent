@@ -77,6 +77,8 @@ export const OPERATION_TYPES = [
   'ABM_LOAD',
   'ABM_UNLOAD',
   'ABM_DISPENSED',
+  'ABM_REPLENISH',
+  'ABM_COLLECT',
 ] as const;
 export type OperationType = (typeof OPERATION_TYPES)[number];
 
@@ -94,6 +96,8 @@ export const TYPES_BY_KIND: Record<PlatformKind, readonly OperationType[]> = {
     'ABM_LOAD',
     'ABM_UNLOAD',
     'ABM_DISPENSED',
+    'ABM_REPLENISH',
+    'ABM_COLLECT',
     'COMMISSION_RECEIVED',
     'CAPITAL_DEPOSIT',
     'CAPITAL_WITHDRAWAL',
@@ -116,6 +120,12 @@ export interface OperationInput {
   /** Operator transaction reference (from the SMS receipt), used to spot duplicates. */
   operatorRef?: string;
   customer?: Customer;
+  /**
+   * CASH_IN / CASH_OUT served by the point's ABM instead of the agent: the
+   * customer's notes go into, or come out of, the machine (MACHINE_<code>)
+   * and the cash drawer is not touched. Set by the server only.
+   */
+  viaMachine?: Operator;
   occurredAt: string;
   recordedBy: string;
 }

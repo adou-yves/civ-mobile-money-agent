@@ -1,17 +1,21 @@
 # Kiosque Mobile Money (Côte d'Ivoire)
 
-Back office for a company that runs a network of points of sale in Côte d'Ivoire (Abidjan for now; other regions can be added), each serving mobile money (Orange Money, MTN MoMo, Moov Money, Wave) and, where installed, an ABM (Automated Banking Machine, GAB) that the company services: it loads the cash and the bank settles the withdrawals paid out. Agents record each deposit, withdrawal and ABM movement, see their cash drawer, floats and ABM cash, and close the day. Head office follows every point live, gets low-balance alerts, moves cash or float between points, edits or closes points, configures platforms and manages staff.
+Back office for a company that runs a network of points of sale in Côte d'Ivoire (Abidjan for now; other regions can be added), each serving mobile money (Orange Money, MTN MoMo, Moov Money, Wave) and, where installed, an ABM (Automated Banking Machine, GAB) that the company services. The ABMs are deposit-and-withdrawal machines (cash recyclers) that **work with the agents**: the agent prepares a customer's deposit or withdrawal in the app and gives a one-time code; the customer types it at the machine, which takes or pays the notes. The agent handles the e-money only, never the cash. Counter cash remains as a fallback when the machine cannot serve. Agents see their floats and the machine's cash and close the day. Head office follows every point live, gets low-balance alerts, moves cash or float between points, edits or closes points, configures platforms and manages staff.
 
 Two levels only:
 
 | Role | Sees | Can |
 | --- | --- | --- |
 | Siège (head office, `ADMIN`) | All points | Everything: open, edit and close points; add or switch off platforms (incl. ABM); staff and PINs; transfers; capital; security journal |
-| Agent | Their own open point | Record operations, see today's activity and their ABM's live status, end-of-day close, change own PIN |
+| Agent | Their own open point | Serve deposits and withdrawals through the machine with codes (counter cash only as a fallback), record operations, see today's activity and their ABM's live status, end-of-day close, change own PIN |
 
 | Agent | Head office | ABMs |
 | --- | --- | --- |
 | ![Agent home](docs/screenshots/02-agent-home.png) | ![Head office home](docs/screenshots/20-dashboard.png) | ![ABM status](docs/screenshots/27-abm-list.png) |
+
+| Deposit code | Notes in the machine: send the e-money | Withdrawal paid by the machine |
+| --- | --- | --- |
+| ![Deposit code](docs/screenshots/06-deposit-code.png) | ![To send](docs/screenshots/07-deposit-to-send.png) | ![Withdrawal done](docs/screenshots/11-withdrawal-done.png) |
 
 The app **records** operations; it does not execute them. Cash-in and cash-out still happen on each operator's own agent app or USSD. This keeps the product outside BCEAO payment-service licensing for the MVP. See [docs/PLAN.md](docs/PLAN.md) for the product plan and regulatory notes, and [docs/screenshots](docs/screenshots) for every screen.
 
@@ -84,7 +88,40 @@ Tests: `npm test && npm run test:e2e` in `backend/`, `flutter test` in `app/`.
 | POST | `/v1/abm/devices/:id/commands` | `OUT_OF_SERVICE`, `IN_SERVICE`, `SEND_STATUS` (admin) |
 | POST | `/v1/abm/gateway/heartbeat` | Called by the machine's gateway (signed, see below) |
 | POST | `/v1/abm/gateway/commands/:id/ack` | The machine reports a command done or failed |
+| POST | `/v1/kiosks/:id/machine-orders` | Agent: prepare a deposit or withdrawal served by the machine; returns the one-time code |
+| GET | `/v1/kiosks/:id/machine-orders[/:orderId]` | Open orders and today's, with live status |
+| POST | `/v1/kiosks/:id/machine-orders/:orderId/sent` | Deposit: the agent has sent the e-money (`sentRef`) |
+| POST | `/v1/kiosks/:id/machine-orders/:orderId/reissue` | Withdrawal not paid (code expired, machine failed): new code |
+| POST | `/v1/kiosks/:id/machine-orders/:orderId/cancel` | Cancel an unused code (withdrawal: the customer is refunded) |
+| POST | `/v1/abm/gateway/orders/redeem` | The machine: the customer typed a code (signed) |
+| POST | `/v1/abm/gateway/orders/:id/complete` | The machine: notes taken (amount counted) or paid, or failure |
 | GET | `/health` | Liveness |
+
+## Agents and ABMs together: no cash in the agent's hands
+
+At a point whose machine is in service, deposits and withdrawals go through the machine:
+
+- **Deposit (cash-in).** The agent picks the wallet, amount and the number to credit, and gets a
+  6-digit code. The customer chooses "Code agent" on the machine, types the code and inserts the
+  notes. The machine reports what it counted; the books move (`MACHINE_<ABM>` +A, `FLOAT_<wallet>` −A).
+  The agent's screen turns to "Le GAB a reçu X : envoyez la monnaie", the agent sends the e-money
+  and enters the operator's reference. A deposit is checked against the float before the code is
+  issued, so the e-money is always there to send. The machine takes notes only (multiples of 1 000 F).
+- **Withdrawal (cash-out).** The customer first sends the e-money to the agent (withdrawal on the
+  agent's number). The agent enters the SMS reference (checked for duplicates), the amount and
+  gets a code; the machine pays the notes and the books move (`FLOAT_<wallet>` +A, `MACHINE_<ABM>` −A).
+  If the code expires or the machine fails, the order stays open until the agent issues a new code
+  or refunds the customer.
+- **Codes** are single use, valid `ABM_CODE_MINUTES` (15), work only at the point's own machine,
+  are stored as an HMAC (and encrypted for re-display), and five wrong codes lock code entry at
+  that machine for 10 minutes.
+- **Counter cash** is refused while the machine can serve (`COUNTER_CASH=fallback`, the default):
+  the agent handles notes only when the machine is down, offline, out of service or short of
+  notes for a withdrawal. Operations uploaded from the offline queue are always accepted.
+- **Machine cash** is brought and collected by head office or its cash-in-transit company
+  (`ABM_REPLENISH`, `ABM_COLLECT`), not by the agent. Deposits refill the cassettes (recycling).
+- The agent who prepared the order is accountable for it; the machine's timeline shows each code
+  deposit or withdrawal. Head office sees the share of deposits and withdrawals served by machines.
 
 ## ABM link
 
@@ -93,7 +130,8 @@ operator's monitoring server). Every minute it sends a **heartbeat** with its st
 (`IN_SERVICE`, `OUT_OF_SERVICE`, `FAULT`), its cassettes (denomination and notes left), its
 cumulative **dispensed counter**, open faults and whether the safe door is open. The API:
 
-- posts the new withdrawals to the ledger by itself (`ABM_DISPENSED`, recorded by `GAB (automatique)`),
+- posts the new bank-card withdrawals to the ledger by itself (`ABM_DISPENSED`, recorded by `GAB (automatique)`);
+  the counter includes code withdrawals, which are already posted and so deducted,
   so agents no longer type counter readings for a connected machine (the manual entry is refused);
 - compares the cash reported in the cassettes with the ledger's `MACHINE_<ABM>` and shows any gap;
 - shows a health per machine: not connected, offline (silent > `ABM_OFFLINE_SECONDS`), fault,
@@ -109,7 +147,9 @@ minutes off, a replayed signature, a disabled machine or a wrong key is refused 
 **Demo.** With `DEMO_SEED=true` three machines are connected (Plateau OK, Adjamé in fault,
 Cocody low on cash) and simulated inside the API. To drive one over HTTP like real hardware,
 start the API with `ABM_SIMULATOR=false` and run
-`node tools/abm-sim/sim.mjs GAB-PLA-0001 demo-key-GAB-PLA-0001`.
+`node tools/abm-sim/sim.mjs GAB-PLA-0001 demo-key-GAB-PLA-0001`; type an agent's code in that
+terminal to play the customer at the machine. The built-in simulator uses waiting codes by itself
+after `ABM_SIM_CUSTOMER_SECONDS`.
 
 **Connecting real machines.** The protocol above is the platform's side. On the machine side, the
 gateway reads the ATM's own data (XFS / NDC host messages, or the vendor's monitoring software
@@ -122,14 +162,18 @@ Each kiosk has asset accounts `CASH`, one `FLOAT_<PLATFORM>` per platform (e-mon
 
 | Operation | Postings |
 | --- | --- |
-| Cash-in (dépôt) | CASH +A, FLOAT_op −A |
-| Cash-out (retrait) | CASH −A, FLOAT_op +A |
+| Cash-in at the machine (dépôt avec code) | MACHINE_abm +A, FLOAT_op −A |
+| Cash-out at the machine (retrait avec code) | MACHINE_abm −A, FLOAT_op +A |
+| Cash-in at the counter (fallback) | CASH +A, FLOAT_op −A |
+| Cash-out at the counter (fallback) | CASH −A, FLOAT_op +A |
 | Float purchase | FLOAT_op +A, CASH −A |
 | Capital deposit / withdrawal | CASH or FLOAT_op ±A, CAPITAL ∓A |
 | Commission received | FLOAT_op +A, INCOME −A |
 | ABM load (chargement) | MACHINE_abm +A, CASH −A |
 | ABM unload (déchargement) | CASH +A, MACHINE_abm −A |
-| ABM withdrawals dispensed (relevé du compteur) | FLOAT_abm +A, MACHINE_abm −A |
+| ABM bank-card withdrawals (compteur) | FLOAT_abm +A, MACHINE_abm −A |
+| ABM replenishment by head office / CIT | MACHINE_abm +A, CAPITAL −A |
+| ABM collection by head office / CIT | MACHINE_abm −A, CAPITAL +A |
 | Reconciliation variance | account ±v, VARIANCE ∓v |
 
 Operations that would take an asset account below zero are refused. Amounts are whole XOF.
@@ -147,6 +191,8 @@ The values in `backend/.env.example` are **placeholders**:
 
 - PostgreSQL implementation of `LedgerStore` (schema in `backend/db/migrations/001_init.sql`)
 - SMS one-time code on first sign-in per device (second factor), device binding
-- The gateway on real ABM hardware (vendor and bank switch to confirm); a simulator stands in for it
+- The gateway on real ABM hardware (vendor and bank switch to confirm); a simulator stands in for it.
+  The machines must be deposit-capable recyclers with a "code agent" screen; that screen is the vendor's or integrator's work
+- Bank-card deposits at the machine (only agent-code deposits are handled)
 - Hosting, backups and monitoring; **do not put real customer data in this build**
 - SMS receipt parsing, bill payments and airtime via an aggregator (phase 2)

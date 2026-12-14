@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { Public } from '../auth/auth.guard.js';
 import { ABM_STATES } from './abm-health.js';
 import { AbmService } from './abm.service.js';
+import { AbmOrdersService } from './abm-orders.service.js';
 
 const heartbeatSchema = z.object({
   state: z.enum(ABM_STATES),
@@ -33,6 +34,13 @@ const ackSchema = z.object({
   message: z.string().max(200).optional(),
 });
 
+const redeemSchema = z.object({ code: z.string().regex(/^\d{6}$/) });
+const completeSchema = z.object({
+  ok: z.boolean(),
+  amount: z.int().positive().optional(),
+  message: z.string().max(200).optional(),
+});
+
 type RawRequest = Request & { rawBody?: Buffer };
 
 /**
@@ -42,7 +50,10 @@ type RawRequest = Request & { rawBody?: Buffer };
 @Public()
 @Controller('abm/gateway')
 export class AbmGatewayController {
-  constructor(private readonly abm: AbmService) {}
+  constructor(
+    private readonly abm: AbmService,
+    private readonly orders: AbmOrdersService,
+  ) {}
 
   private async machine(
     req: RawRequest,
@@ -84,5 +95,25 @@ export class AbmGatewayController {
     const device = await this.machine(req, h);
     const dto = this.parse(ackSchema, req);
     return this.abm.acknowledge(device, id, dto.ok, dto.message);
+  }
+
+  /** The customer typed an agent's code: answers with what to take or pay. */
+  @Post('orders/redeem')
+  @HttpCode(200)
+  async redeem(@Req() req: RawRequest, @Headers() h: Record<string, string>) {
+    const device = await this.machine(req, h);
+    return this.orders.redeem(device, this.parse(redeemSchema, req).code);
+  }
+
+  /** The machine took (deposit) or paid (withdrawal) the notes, or could not. */
+  @Post('orders/:id/complete')
+  @HttpCode(200)
+  async complete(
+    @Req() req: RawRequest,
+    @Headers() h: Record<string, string>,
+    @Param('id') id: string,
+  ) {
+    const device = await this.machine(req, h);
+    return this.orders.complete(device, id, this.parse(completeSchema, req));
   }
 }

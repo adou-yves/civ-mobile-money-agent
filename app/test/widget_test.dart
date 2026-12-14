@@ -101,4 +101,20 @@ void main() {
     expect(abmEventLabel('FAULT:Bourrage cassette 2'), 'Panne : Bourrage cassette 2');
     expect(abmEventLabel('COMMAND_DONE_OUT_OF_SERVICE'), 'Commande exécutée : mettre hors service');
   });
+
+  test('machine deposits and withdrawals read in plain French', () {
+    expect(orderStatusLabel('DEPOSIT', 'TO_SEND').$1, 'Billets reçus : envoyez la monnaie');
+    expect(orderStatusLabel('WITHDRAWAL', 'FAILED').$1, 'Billets non remis par le GAB');
+    expect(orderStatusLabel('WITHDRAWAL', 'CANCELLED').$1, 'Annulé, client remboursé');
+    expect(machineReasonLabel('FAULT'), 'Le GAB est en panne');
+    expect(abmEventLabel('CODE_WITHDRAWAL'), 'Retrait avec code agent');
+    expect(
+      ApiException(422, '{"message":"the machine pays multiples of 5000 XOF"}').message,
+      'Le GAB paie des multiples de ${formatXof(5000)}',
+    );
+    expect(
+      ApiException(422, '{"message":"the ABM at this point serves this operation: give the customer a code"}').message,
+      'Le GAB du point sert cette opération : donnez un code au client',
+    );
+  });
 }

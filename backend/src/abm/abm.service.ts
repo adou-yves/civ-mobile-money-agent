@@ -209,6 +209,61 @@ export class AbmService {
     );
   }
 
+  /**
+   * The point's machine that can serve customers right now (connected, in
+   * service, no fault), with the cash it holds by the books; null if none.
+   */
+  async servingMachine(kioskId: string, now = Date.now()) {
+    const company = (await this.store.getKiosk(kioskId))?.companyId;
+    if (!company) return null;
+    const balances = await this.store.balances(kioskId);
+    for (const d of await this.abm.list(company)) {
+      if (d.kioskId !== kioskId || !d.enabled) continue;
+      const health = abmHealth(d.report, d.lastSeenAt, now, {
+        offlineAfterMs: this.offlineAfterMs,
+        lowCash: this.lowCashFor(d.platformCode),
+      });
+      if (health === 'OK' || health === 'LOW_CASH')
+        return {
+          device: d,
+          health,
+          cash: balanceOf(balances, machineAccount(d.platformCode)),
+          /** Smallest note the machine can pay, so withdrawals are a multiple of it. */
+          smallestNote: Math.min(
+            ...(d.report?.cassettes ?? [])
+              .filter((c) => c.count > 0)
+              .map((c) => c.denomination),
+            5_000,
+          ),
+        };
+    }
+    return null;
+  }
+
+  /** Why the point has no machine to serve customers, in a few words. */
+  async unavailableReason(kioskId: string, now = Date.now()) {
+    const company = (await this.store.getKiosk(kioskId))?.companyId;
+    if (!company) return 'NO_MACHINE';
+    const mine = (await this.abm.list(company)).filter(
+      (d) => d.kioskId === kioskId,
+    );
+    if (!mine.length) return 'NO_MACHINE';
+    const d = mine[0];
+    if (!d.enabled) return 'OUT_OF_SERVICE';
+    return abmHealth(d.report, d.lastSeenAt, now, {
+      offlineAfterMs: this.offlineAfterMs,
+      lowCash: this.lowCashFor(d.platformCode),
+    });
+  }
+
+  /** A paid order has already moved the counter: the next heartbeat must not post it again. */
+  async creditCounter(device: AbmDevice, amount: number) {
+    if (device.lastCounter !== null)
+      await this.abm.update(device.id, {
+        lastCounter: device.lastCounter + amount,
+      });
+  }
+
   // ---------- the machine's gateway ----------
 
   async authenticate(
@@ -348,13 +403,18 @@ export class AbmService {
     const ledgerCash = balanceOf(balances, machineAccount(d.platformCode));
     const reported = d.report ? cashInMachine(d.report.cassettes) : null;
     const [from, to] = dayRange(new Date(now).toISOString().slice(0, 10));
-    const dispensedToday = (
-      await this.store.listOperations(d.kioskId, from, to)
-    )
-      .filter(
-        (o) => o.type === 'ABM_DISPENSED' && o.operator === d.platformCode,
-      )
-      .reduce((s, o) => s + o.amount, 0);
+    const today = await this.store.listOperations(d.kioskId, from, to);
+    const sum = (pick: (o: (typeof today)[number]) => boolean) =>
+      today.filter(pick).reduce((s, o) => s + o.amount, 0);
+    const dispensedToday = sum(
+      (o) => o.type === 'ABM_DISPENSED' && o.operator === d.platformCode,
+    );
+    const codeDepositsToday = sum(
+      (o) => o.type === 'CASH_IN' && o.viaMachine === d.platformCode,
+    );
+    const codeWithdrawalsToday = sum(
+      (o) => o.type === 'CASH_OUT' && o.viaMachine === d.platformCode,
+    );
     const pending = (await this.abm.commands(d.id)).filter(
       (c) => c.status === 'PENDING' || c.status === 'SENT',
     ).length;
@@ -386,6 +446,10 @@ export class AbmService {
       cashGap: reported === null ? null : reported - ledgerCash,
       owedByBank: balanceOf(balances, floatAccount(d.platformCode)),
       dispensedToday,
+      /** Customers' deposits taken by the machine with an agent's code. */
+      codeDepositsToday,
+      /** Customers' mobile money withdrawals paid by the machine with an agent's code. */
+      codeWithdrawalsToday,
       lowCashThreshold: this.lowCashFor(d.platformCode),
       pendingCommands: pending,
     };

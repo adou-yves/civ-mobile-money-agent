@@ -47,7 +47,7 @@ class _AbmListScreenState extends State<AbmListScreen> {
           final list = snap.data!;
           final ok = list.where((m) => m['health'] == 'OK').length;
           final cash = list.fold<int>(0, (s, m) => s + ((m['cashReported'] ?? m['cashLedger']) as int? ?? 0));
-          final today = list.fold<int>(0, (s, m) => s + (m['dispensedToday'] as int? ?? 0));
+          final today = list.fold<int>(0, (s, m) => s + servedToday(m));
           return RefreshIndicator(
             onRefresh: () async => _reload(),
             child: ListView(
@@ -155,7 +155,7 @@ class AbmCard extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(child: _Figure('Cash dans le GAB', formatXof(cash))),
-                    Expanded(child: _Figure("Retraits aujourd'hui", formatXof(m['dispensedToday'] as int? ?? 0))),
+                    Expanded(child: _Figure("Servi aujourd'hui", formatXof(servedToday(m)))),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -280,6 +280,15 @@ class _AbmDetailScreenState extends State<AbmDetailScreen> {
                         _row('Cash compté par le GAB', m['cashReported'] as int?),
                         _row('Cash attendu (comptabilité)', m['cashLedger'] as int?),
                         _row('Dû par la banque', m['owedByBank'] as int?),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Section(
+                      title: "Aujourd'hui",
+                      children: [
+                        _row('Dépôts avec code agent', m['codeDepositsToday'] as int?),
+                        _row('Retraits avec code agent', m['codeWithdrawalsToday'] as int?),
+                        _row('Retraits par carte bancaire', m['dispensedToday'] as int?),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -501,3 +510,9 @@ class _RegisterDialogState extends State<_RegisterDialog> {
     );
   }
 }
+
+/// Notes the machine took in or paid out today: agents' codes and bank cards.
+int servedToday(Map<String, dynamic> m) =>
+    (m['dispensedToday'] as int? ?? 0) +
+    (m['codeDepositsToday'] as int? ?? 0) +
+    (m['codeWithdrawalsToday'] as int? ?? 0);

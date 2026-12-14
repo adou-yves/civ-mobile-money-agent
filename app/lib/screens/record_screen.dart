@@ -44,11 +44,16 @@ class _RecordScreenState extends State<RecordScreen> {
     return [
       // A connected ABM reports its withdrawals by itself.
       ...p.agentTypes.where((t) => t != OperationType.abmDispensed || !widget.state.isConnected(p.code)),
+      // Head office (or its cash-in-transit company) loads and collects the machine.
+      if (widget.isAdmin && p.isAbm) ...[OperationType.abmReplenish, OperationType.abmCollect],
       if (widget.isAdmin) ...[OperationType.capitalDeposit, OperationType.capitalWithdrawal],
     ];
   }
 
   int get _amountValue => parseAmount(_amount.text);
+
+  /// The point's machine serves this customer: the agent should not take the notes.
+  bool get _useMachine => _type.involvesCustomer && widget.state.machineServes && widget.state.machineFirst;
   bool get _needsId => _type.involvesCustomer && _amountValue >= idRequiredFromXof;
 
   String _help(OperationType t) => switch (t) {
@@ -56,6 +61,8 @@ class _RecordScreenState extends State<RecordScreen> {
     OperationType.abmUnload => 'Espèces retirées du GAB (déchargement, rejets) et remises en caisse.',
     OperationType.abmDispensed => 'Total payé aux clients par le GAB depuis le dernier relevé (compteur ou journal).',
     OperationType.floatPurchase => 'Float électronique acheté au distributeur, payé en espèces.',
+    OperationType.abmReplenish => 'Billets apportés au GAB par le siège ou le convoyeur de fonds.',
+    OperationType.abmCollect => 'Billets en trop retirés du GAB par le convoyeur de fonds pour le siège.',
     _ => '',
   };
 
@@ -150,6 +157,19 @@ class _RecordScreenState extends State<RecordScreen> {
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(_help(_type), style: const TextStyle(color: Brand.muted, fontSize: 13)),
                     ),
+                  if (_useMachine) ...[
+                    const SizedBox(height: 16),
+                    Card(
+                      color: const Color(0xFFE6F8F1),
+                      child: ListTile(
+                        leading: const Icon(Icons.atm, color: Brand.accent),
+                        title: const Text('Le GAB du point sert ce client'),
+                        subtitle: const Text(
+                          'Revenez à l’accueil et utilisez Dépôt ou Retrait : le client passe au GAB avec un code.',
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   const Text('MONTANT', style: label),
                   const SizedBox(height: 8),
@@ -226,7 +246,7 @@ class _RecordScreenState extends State<RecordScreen> {
                   ],
                   const SizedBox(height: 24),
                   FilledButton(
-                    onPressed: _save,
+                    onPressed: _useMachine ? null : _save,
                     child: Text(_amountValue > 0 ? 'Enregistrer ${formatXof(_amountValue)}' : 'Enregistrer'),
                   ),
                 ],

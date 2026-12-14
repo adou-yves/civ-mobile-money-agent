@@ -52,7 +52,9 @@ enum OperationType {
   commissionReceived('COMMISSION_RECEIVED', 'Commission reçue'),
   abmLoad('ABM_LOAD', 'Chargement du GAB'),
   abmUnload('ABM_UNLOAD', 'Déchargement du GAB'),
-  abmDispensed('ABM_DISPENSED', 'Retraits GAB');
+  abmDispensed('ABM_DISPENSED', 'Retraits carte au GAB'),
+  abmReplenish('ABM_REPLENISH', 'Approvisionnement du GAB'),
+  abmCollect('ABM_COLLECT', 'Collecte du GAB');
 
   const OperationType(this.code, this.label);
   final String code;
@@ -62,7 +64,12 @@ enum OperationType {
   bool get isCapital => this == capitalDeposit || this == capitalWithdrawal;
 
   /// Money coming into the drawer or the company.
-  bool get incoming => this == cashIn || this == capitalDeposit || this == abmUnload || this == commissionReceived;
+  bool get incoming =>
+      this == cashIn ||
+      this == capitalDeposit ||
+      this == abmUnload ||
+      this == commissionReceived ||
+      this == abmReplenish;
 }
 
 /// An operation recorded at the counter. [clientId] is generated on the device
@@ -176,7 +183,13 @@ String abmEventLabel(String kind) {
   if (kind.startsWith('FAULT:')) return 'Panne : ${kind.substring(6)}';
   return switch (kind) {
     'CONNECTED' => 'GAB connecté',
-    'DISPENSED' => 'Retraits clients',
+    'DISPENSED' => 'Retraits par carte bancaire',
+    'CODE_DEPOSIT' => 'Dépôt avec code agent',
+    'CODE_WITHDRAWAL' => 'Retrait avec code agent',
+    'CODE_REFUSED' => 'Code erroné saisi',
+    'CODES_LOCKED' => 'Saisie des codes bloquée (trop d’erreurs)',
+    'ORDER_FAILED_DEPOSIT' => 'Dépôt non abouti',
+    'ORDER_FAILED_WITHDRAWAL' => 'Retrait non payé',
     'COUNTER_RESET' => 'Compteur remis à zéro (rechargement)',
     'STATE_IN_SERVICE' => 'Remis en service',
     'STATE_OUT_OF_SERVICE' => 'Mis hors service',
@@ -195,4 +208,26 @@ String abmCommandLabel(String type) => switch (type) {
   'IN_SERVICE' => 'remettre en service',
   'SEND_STATUS' => "demander l'état",
   _ => type,
+};
+
+/// A deposit or withdrawal at the machine, in the agent's words, with its colour.
+(String, int) orderStatusLabel(String kind, String status) => switch (status) {
+  'WAITING' => ('Code remis, client attendu au GAB', 0xFF15768C),
+  'AT_MACHINE' => ('Client au GAB', 0xFF15768C),
+  'TO_SEND' => ('Billets reçus : envoyez la monnaie', 0xFFF08C00),
+  'DONE' => ('Terminé', 0xFF12B886),
+  'CANCELLED' => kind == 'WITHDRAWAL' ? ('Annulé, client remboursé', 0xFF6B7785) : ('Annulé', 0xFF6B7785),
+  'EXPIRED' => kind == 'WITHDRAWAL' ? ('Code expiré : billets non remis', 0xFFE03131) : ('Code expiré', 0xFF6B7785),
+  'FAILED' => kind == 'WITHDRAWAL' ? ('Billets non remis par le GAB', 0xFFE03131) : ('Dépôt non abouti', 0xFF6B7785),
+  _ => (status, 0xFF6B7785),
+};
+
+/// Why the point's machine cannot serve customers, for the agent.
+String machineReasonLabel(String? reason) => switch (reason) {
+  'NO_MACHINE' => 'Pas de GAB à ce point',
+  'FAULT' => 'Le GAB est en panne',
+  'OFFLINE' => 'Le GAB ne répond plus',
+  'OUT_OF_SERVICE' => 'Le GAB est hors service',
+  'NOT_CONNECTED' => 'Le GAB n’est pas encore connecté',
+  _ => 'Le GAB est indisponible',
 };

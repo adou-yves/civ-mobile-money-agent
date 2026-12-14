@@ -12,6 +12,13 @@ export interface BusinessConfig {
   commissions: CommissionGrid;
   kyc: KycPolicy;
   lowFloat: LowFloatThresholds;
+  /**
+   * true (default): at a point whose ABM can serve the customer, deposits and
+   * withdrawals go through the machine and the agent never handles the notes;
+   * counter cash is accepted only when the machine cannot serve.
+   * COUNTER_CASH=allowed turns this off.
+   */
+  machineFirst: boolean;
 }
 
 const json = <T>(name: string, fallback: T): T => {
@@ -31,5 +38,6 @@ export function loadBusinessConfig(): BusinessConfig {
       appliesTo: ['CASH_IN', 'CASH_OUT'],
     }),
     lowFloat: json<LowFloatThresholds>('LOW_FLOAT_JSON', {}),
+    machineFirst: process.env.COUNTER_CASH !== 'allowed',
   };
 }

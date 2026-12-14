@@ -19,7 +19,7 @@ import { estimateCommission } from '../domain/commission.js';
 import { LedgerStore } from '../store/ledger-store.js';
 import type { Kiosk, User } from '../store/ledger-store.js';
 import { AbmSimulator, fillCassettes } from '../abm/abm-simulator.js';
-import { sealKey } from '../abm/abm-signature.js';
+import { newOrderCode, orderCodeHash, sealKey } from '../abm/abm-signature.js';
 import { AbmService } from '../abm/abm.service.js';
 import { AbmStore } from '../abm/abm-store.js';
 import { balanceOf } from '../domain/ledger.js';
@@ -43,14 +43,18 @@ const ABM_POINTS = [0, 1, 3];
  * serial so tools/abm-sim can sign requests; real keys are random and shown once.
  */
 export const DEMO_MACHINES = [
-  { point: 0, serial: 'GAB-PLA-0001', model: 'NCR SelfServ 6622' },
+  { point: 0, serial: 'GAB-PLA-0001', model: 'NCR, recycleur dépôt-retrait' },
   {
     point: 1,
     serial: 'GAB-ADJ-0001',
-    model: 'Diebold Nixdorf DN 200',
+    model: 'Diebold Nixdorf, recycleur dépôt-retrait',
     fault: 'Bourrage cassette 2',
   },
-  { point: 3, serial: 'GAB-COC-0001', model: 'Hyosung MX8800' },
+  {
+    point: 3,
+    serial: 'GAB-COC-0001',
+    model: 'Hyosung, recycleur dépôt-retrait',
+  },
 ];
 export const demoMachineKey = (serial: string) => `demo-key-${serial}`;
 const WALLETS = DEFAULT_PLATFORMS.map((p) => p.code);
@@ -257,14 +261,15 @@ export class DemoSeeder implements OnApplicationBootstrap {
       const post = async (
         input: Omit<OperationInput, 'clientId' | 'recordedBy'>,
         by: User,
+        clientId: string = randomUUID(),
       ) => {
         const op: OperationInput = {
           ...input,
-          clientId: randomUUID(),
+          clientId,
           recordedBy: by.id,
         };
         const postings = postingsFor(op);
-        if (insufficientFunds(balances, postings)) return;
+        if (insufficientFunds(balances, postings)) return false;
         balances = applyPostings(balances, postings);
         await this.store.recordOperation(
           {
@@ -282,28 +287,74 @@ export class DemoSeeder implements OnApplicationBootstrap {
           },
           postings,
         );
+        return true;
       };
       const at = (ms: number) => new Date(opening + ms).toISOString();
+      // Points whose machine works serve customers through it; the agent keeps
+      // only a little petty cash. Adjamé's machine is broken: counter cash.
+      const machineServes = DEMO_MACHINES.some(
+        (m) => m.point === i && !m.fault,
+      );
+      /** A deposit or withdrawal the customer completed at the machine with a code. */
+      const viaMachine = async (
+        input: Omit<OperationInput, 'clientId' | 'recordedBy'>,
+        status: 'DONE' | 'TO_SEND',
+      ) => {
+        const kind = input.type === 'CASH_IN' ? 'DEPOSIT' : 'WITHDRAWAL';
+        const id = randomUUID();
+        const code = newOrderCode();
+        const ok = await post(
+          { ...input, viaMachine: DEMO_ABM.code },
+          agents[i],
+          `order:${id}`,
+        );
+        if (!ok) return;
+        const created = new Date(Date.parse(input.occurredAt) - 120_000);
+        await this.abmStore.addOrder({
+          clientId: randomUUID(),
+          companyId: company.id,
+          kioskId: k.id,
+          kind,
+          operator: input.operator!,
+          machinePlatform: DEMO_ABM.code,
+          amount: input.amount,
+          codeHash: orderCodeHash(k.id, code),
+          sealedCode: sealKey(code),
+          status,
+          customer: input.customer,
+          operatorRef: input.operatorRef,
+          sentRef:
+            status === 'DONE' && kind === 'DEPOSIT'
+              ? `CI${Math.floor(rand() * 1e10)}`
+              : undefined,
+          cashAmount: input.amount,
+          createdBy: agents[i].id,
+          createdAt: created.toISOString(),
+          updatedAt: input.occurredAt,
+          expiresAt: new Date(created.getTime() + 15 * 60_000).toISOString(),
+          codesIssued: 1,
+        });
+      };
       const scale = i === 4 ? 0.35 : 1; // Treichville starts the day short of float
       await post(
-        { type: 'CAPITAL_DEPOSIT', amount: funding.CASH, occurredAt: at(0) },
+        {
+          type: 'CAPITAL_DEPOSIT',
+          amount: machineServes ? 200_000 : funding.CASH,
+          occurredAt: at(0),
+        },
         admin,
       );
       const hasAbm = ABM_POINTS.includes(i);
       if (hasAbm) {
-        // Head office funds the machine's first load, then the agent loads it.
-        await post(
-          { type: 'CAPITAL_DEPOSIT', amount: 2_000_000, occurredAt: at(0) },
-          admin,
-        );
+        // The cash-in-transit company loads the machine for head office.
         await post(
           {
-            type: 'ABM_LOAD',
+            type: 'ABM_REPLENISH',
             operator: DEMO_ABM.code,
-            amount: 2_000_000,
-            occurredAt: at(60_000),
+            amount: [3_000_000, 2_000_000, 0, 2_000_000][i],
+            occurredAt: at(0),
           },
-          agents[i],
+          admin,
         );
       }
       for (const op of WALLETS) {
@@ -321,40 +372,74 @@ export class DemoSeeder implements OnApplicationBootstrap {
       for (let n = 0; n < count; n++) {
         const operator = WALLETS[Math.floor(rand() * 4)];
         const type = rand() < 0.55 ? 'CASH_OUT' : 'CASH_IN';
-        const amount = Math.round((2_000 + rand() * 90_000) / 500) * 500;
+        // The machine takes notes (multiples of 1 000) and pays 5 000s and 10 000s.
+        const step = !machineServes ? 500 : type === 'CASH_OUT' ? 5_000 : 1_000;
+        const amount = Math.round((2_000 + rand() * 90_000) / step) * step;
         const big = amount >= this.config.kyc.idRequiredFromXof;
-        await post(
-          {
-            type,
-            operator,
-            amount,
-            occurredAt: at(((n + 1) / (count + 1)) * span),
-            customer: {
-              phone: `07${String(Math.floor(rand() * 1e8)).padStart(8, '0')}`,
-              ...(big
-                ? {
-                    idType: 'CNI' as const,
-                    idNumber: `CI${Math.floor(rand() * 1e9)}`,
-                  }
-                : {}),
-            },
+        const input = {
+          type,
+          operator,
+          amount,
+          occurredAt: at(((n + 1) / (count + 1)) * span),
+          customer: {
+            phone: `07${String(Math.floor(rand() * 1e8)).padStart(8, '0')}`,
+            ...(big
+              ? {
+                  idType: 'CNI' as const,
+                  idNumber: `CI${Math.floor(rand() * 1e9)}`,
+                }
+              : {}),
           },
-          agents[i],
+          ...(type === 'CASH_OUT'
+            ? { operatorRef: `MP${Math.floor(rand() * 1e10)}` }
+            : {}),
+        } as const;
+        if (machineServes) await viaMachine(input, 'DONE');
+        else await post(input, agents[i]);
+      }
+      if (machineServes && i === 0) {
+        // The machine has just taken a customer's notes: the agent still has to send the e-money.
+        await viaMachine(
+          {
+            type: 'CASH_IN',
+            operator: 'ORANGE',
+            amount: 35_000,
+            occurredAt: new Date(now.getTime() - 60_000).toISOString(),
+            customer: { phone: '0701020304' },
+          },
+          'TO_SEND',
         );
       }
       if (hasAbm) {
         // Withdrawals paid out by the machine, read from its counter during the day.
-        const heavy = i === 3 ? 1.9 : 1; // Cocody's ABM runs low by evening
         for (const [n, share] of [0.25, 0.3, 0.2].entries()) {
           await post(
             {
               type: 'ABM_DISPENSED',
               operator: DEMO_ABM.code,
-              amount: Math.round((2_000_000 * share * heavy) / 5_000) * 5_000,
+              amount: Math.round((2_000_000 * share) / 5_000) * 5_000,
               occurredAt: at(((n + 1) / 4) * span),
             },
             agents[i],
           );
+        }
+        if (i === 3) {
+          // Cocody's machine runs low by evening: card withdrawals leave about 300 000 F.
+          const extra =
+            Math.floor(
+              (balanceOf(balances, machineAccount(DEMO_ABM.code)) - 300_000) /
+                5_000,
+            ) * 5_000;
+          if (extra > 0)
+            await post(
+              {
+                type: 'ABM_DISPENSED',
+                operator: DEMO_ABM.code,
+                amount: extra,
+                occurredAt: at(0.9 * span),
+              },
+              agents[i],
+            );
         }
       }
     }

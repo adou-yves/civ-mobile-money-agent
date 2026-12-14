@@ -19,6 +19,17 @@ class KioskState extends ChangeNotifier {
   Set<String> low = {};
   List<Map<String, dynamic>> operations = [];
 
+  /// Whether the point's ABM serves customers now (serving, reason, cash, smallestNote, machineFirst).
+  Map<String, dynamic> machine = {};
+
+  /// Deposits and withdrawals at the machine: those still open, then today's.
+  List<Map<String, dynamic>> orders = [];
+
+  /// True when customers' notes should go through the machine, not the agent.
+  bool get machineServes => machine['serving'] == true;
+  bool get machineFirst => machine['machineFirst'] != false;
+  List<Map<String, dynamic>> get openOrders => orders.where((o) => o['needsAction'] == true).toList();
+
   /// Connected ABMs at this point.
   List<Map<String, dynamic>> machines = [];
   bool online = true;
@@ -42,8 +53,10 @@ class KioskState extends ChangeNotifier {
       final summary = await api.summary(kioskId);
       balances = summary.$1;
       low = summary.$2;
+      machine = summary.$3;
       operations = await api.operations(kioskId, today());
       machines = (await api.abmDevices()).where((m) => m['kioskId'] == kioskId).toList();
+      orders = machines.isEmpty ? [] : await api.machineOrders(kioskId);
       online = true;
     } on ApiException {
       online = true;

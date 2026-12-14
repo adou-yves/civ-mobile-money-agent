@@ -14,7 +14,11 @@ export interface Cassette {
 export interface AbmReport {
   state: AbmReportedState;
   cassettes: Cassette[];
-  /** Cumulative XOF paid out since the machine's counters were last reset. */
+  /**
+   * Cumulative XOF paid out since the machine's counters were last reset,
+   * code withdrawals included (the server already posted those, so it only
+   * posts the rest: bank-card withdrawals).
+   */
   dispensedCounter: Xof;
   /** Open faults, in the machine's words (e.g. "Bourrage cassette 2"). */
   faults: string[];

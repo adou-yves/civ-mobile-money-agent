@@ -122,61 +122,68 @@ class _PointCard extends StatelessWidget {
     final day = point['day'] as Map;
     final total = b.values.fold(0, (a, v) => a + v);
     final commune = k['commune'] as String;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onOpen,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: const Color(0xFFE7F0F3),
-                child: Text(
-                  commune.substring(0, commune.length < 2 ? commune.length : 2).toUpperCase(),
-                  style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w700),
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Ouvrir ${k['name']}',
+      onTap: onOpen,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpen,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: const Color(0xFFE7F0F3),
+                  child: Text(
+                    commune.substring(0, commune.length < 2 ? commune.length : 2).toUpperCase(),
+                    style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w700),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${k['name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
-                    Text(
-                      '${k['code']} · $commune · ${day['operations']} opérations',
-                      style: const TextStyle(color: Brand.muted, fontSize: 12.5),
-                    ),
-                    if (alerts.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            for (final a in alerts) Pill('${accountLabel(a['account'] as String)} bas', Brand.warning),
-                          ],
-                        ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${k['name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+                      Text(
+                        '${k['code']} · $commune · ${day['operations']} opérations',
+                        style: const TextStyle(color: Brand.muted, fontSize: 12.5),
                       ),
+                      if (alerts.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              for (final a in alerts)
+                                Pill('${accountLabel(a['account'] as String)} bas', Brand.warning),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(formatXof(total), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text(
+                      'Espèces ${formatXof(b['CASH'] ?? 0)}',
+                      style: const TextStyle(color: Brand.muted, fontSize: 12),
+                    ),
                   ],
                 ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(formatXof(total), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  Text(
-                    'Espèces ${formatXof(b['CASH'] ?? 0)}',
-                    style: const TextStyle(color: Brand.muted, fontSize: 12),
-                  ),
-                ],
-              ),
-              if (onEdit != null)
-                IconButton(tooltip: 'Modifier le point', icon: const Icon(Icons.edit_outlined), onPressed: onEdit)
-              else
-                const SizedBox(width: 12),
-            ],
+                if (onEdit != null)
+                  IconButton(tooltip: 'Modifier le point', icon: const Icon(Icons.edit_outlined), onPressed: onEdit)
+                else
+                  const SizedBox(width: 12),
+              ],
+            ),
           ),
         ),
       ),

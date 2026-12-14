@@ -27,16 +27,20 @@ export function postingsFor(op: OperationInput): Posting[] {
   };
   // For capital movements, no operator means the cash drawer.
   const target: AssetAccount = op.operator ? floatAccount(op.operator) : 'CASH';
+  // Where the customer's notes go: the agent's drawer, or the point's ABM.
+  const notes: AssetAccount = op.viaMachine
+    ? machineAccount(op.viaMachine)
+    : 'CASH';
 
   switch (op.type) {
     case 'CASH_IN':
       return [
-        { account: 'CASH', amount: a },
+        { account: notes, amount: a },
         { account: needOperator(), amount: -a },
       ];
     case 'CASH_OUT':
       return [
-        { account: 'CASH', amount: -a },
+        { account: notes, amount: -a },
         { account: needOperator(), amount: a },
       ];
     case 'FLOAT_PURCHASE':
@@ -74,6 +78,20 @@ export function postingsFor(op: OperationInput): Posting[] {
       return [
         { account: 'CASH', amount: a },
         { account: machineAccount(op.operator!), amount: -a },
+      ];
+    case 'ABM_REPLENISH':
+      // Head office (or its cash-in-transit company) brings cash to the machine.
+      needOperator();
+      return [
+        { account: machineAccount(op.operator!), amount: a },
+        { account: 'CAPITAL', amount: -a },
+      ];
+    case 'ABM_COLLECT':
+      // Surplus notes collected from the machine for head office or the bank.
+      needOperator();
+      return [
+        { account: machineAccount(op.operator!), amount: -a },
+        { account: 'CAPITAL', amount: a },
       ];
     case 'ABM_DISPENSED':
       // Withdrawals paid out by the machine (from its counter or journal):

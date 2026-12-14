@@ -81,3 +81,36 @@ describe('insufficientFunds', () => {
     ).toBeNull();
   });
 });
+
+describe('operations served by the ABM', () => {
+  it('moves the notes in and out of the machine, never the drawer', () => {
+    const dep = postingsFor({
+      ...op('CASH_IN', 40_000, 'WAVE'),
+      viaMachine: 'ABM',
+    });
+    expect(dep).toEqual([
+      { account: 'MACHINE_ABM', amount: 40_000 },
+      { account: 'FLOAT_WAVE', amount: -40_000 },
+    ]);
+    const wd = postingsFor({
+      ...op('CASH_OUT', 25_000, 'MTN'),
+      viaMachine: 'ABM',
+    });
+    expect(wd).toEqual([
+      { account: 'MACHINE_ABM', amount: -25_000 },
+      { account: 'FLOAT_MTN', amount: 25_000 },
+    ]);
+    for (const p of [...dep, ...wd]) expect(p.account).not.toBe('CASH');
+  });
+
+  it('lets head office load and collect the machine without the drawer', () => {
+    expect(postingsFor(op('ABM_REPLENISH', 1_000_000, 'ABM'))).toEqual([
+      { account: 'MACHINE_ABM', amount: 1_000_000 },
+      { account: 'CAPITAL', amount: -1_000_000 },
+    ]);
+    expect(postingsFor(op('ABM_COLLECT', 300_000, 'ABM'))).toEqual([
+      { account: 'MACHINE_ABM', amount: -300_000 },
+      { account: 'CAPITAL', amount: 300_000 },
+    ]);
+  });
+});

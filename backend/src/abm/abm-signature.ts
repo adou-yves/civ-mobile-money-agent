@@ -4,6 +4,7 @@ import {
   createHash,
   createHmac,
   randomBytes,
+  randomInt,
   timingSafeEqual,
 } from 'node:crypto';
 
@@ -78,3 +79,11 @@ export class ReplayGuard {
     return true;
   }
 }
+
+/** A one-time 6-digit code the customer types at the machine. */
+export const newOrderCode = () =>
+  String(randomInt(0, 1_000_000)).padStart(6, '0');
+
+/** Looks a code up without storing it in clear; scoped to the point's machines. */
+export const orderCodeHash = (kioskId: string, code: string) =>
+  createHmac('sha256', master).update(`${kioskId}:${code}`).digest('hex');

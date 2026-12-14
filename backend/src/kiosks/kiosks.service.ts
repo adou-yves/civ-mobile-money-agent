@@ -49,8 +49,10 @@ export interface DayTotals {
   operations: number;
   cashIn: number;
   cashOut: number;
-  /** Cash paid out by ABMs. */
+  /** Cash paid out by ABMs to bank-card holders. */
   abmDispensed: number;
+  /** Deposits and withdrawals served by the machine with an agent's code (part of cashIn / cashOut). */
+  viaMachine: number;
   commission: number;
 }
 
@@ -59,6 +61,7 @@ export const emptyTotals = (): DayTotals => ({
   cashIn: 0,
   cashOut: 0,
   abmDispensed: 0,
+  viaMachine: 0,
   commission: 0,
 });
 
@@ -135,10 +138,20 @@ export class KiosksService {
     const balances = Object.fromEntries(
       assetAccounts(active).map((a) => [a, all[a] ?? 0]),
     );
+    const serving = await this.abm.servingMachine(kioskId);
     return {
       kiosk,
       balances,
       alerts: lowFloatAlerts(all, this.config.lowFloat),
+      /** Whether customers' notes go through the point's ABM right now. */
+      machine: {
+        serving: !!serving,
+        reason: serving ? null : await this.abm.unavailableReason(kioskId),
+        platform: serving?.device.platformCode ?? null,
+        cash: serving?.cash ?? null,
+        smallestNote: serving?.smallestNote ?? null,
+        machineFirst: this.config.machineFirst,
+      },
     };
   }
 
@@ -151,6 +164,8 @@ export class KiosksService {
     kioskId: string,
     dto: OperationDto,
     meta?: Meta,
+    /** Offline queue: the cash already changed hands, so the machine-first rule is not applied. */
+    opts: { offline?: boolean } = {},
   ): Promise<RecordResult> {
     const kiosk = await this.kiosk(user, kioskId);
     const input: OperationInput = { ...dto, recordedBy: user.id };
@@ -161,7 +176,9 @@ export class KiosksService {
       throw new UnprocessableEntityException('this point of sale is closed');
     if (
       input.type === 'CAPITAL_DEPOSIT' ||
-      input.type === 'CAPITAL_WITHDRAWAL'
+      input.type === 'CAPITAL_WITHDRAWAL' ||
+      input.type === 'ABM_REPLENISH' ||
+      input.type === 'ABM_COLLECT'
     ) {
       assertRole(user, 'ADMIN');
     }
@@ -195,6 +212,25 @@ export class KiosksService {
       throw new UnprocessableEntityException(
         'this ABM is connected: its withdrawals are recorded automatically',
       );
+    }
+
+    if (
+      this.config.machineFirst &&
+      !opts.offline &&
+      (input.type === 'CASH_IN' || input.type === 'CASH_OUT')
+    ) {
+      // The agent handles cash only when the point's machine cannot serve.
+      const m = await this.abm.servingMachine(kioskId);
+      const canServe =
+        m &&
+        (input.type === 'CASH_IN' ||
+          (m.cash >= input.amount && input.amount % m.smallestNote === 0));
+      if (canServe)
+        throw new UnprocessableEntityException({
+          message:
+            'the ABM at this point serves this operation: give the customer a code',
+          code: 'USE_ABM',
+        });
     }
 
     if (input.operatorRef) {
@@ -273,7 +309,9 @@ export class KiosksService {
       a.occurredAt.localeCompare(b.occurredAt),
     )) {
       try {
-        const r = await this.record(user, kioskId, op, meta);
+        const r = await this.record(user, kioskId, op, meta, {
+          offline: true,
+        });
         results.push({ clientId: op.clientId, status: r.status });
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
@@ -367,5 +405,6 @@ export function addToTotals(t: DayTotals, o: StoredOperation): void {
   if (o.type === 'CASH_IN') t.cashIn += o.amount;
   if (o.type === 'CASH_OUT') t.cashOut += o.amount;
   if (o.type === 'ABM_DISPENSED') t.abmDispensed += o.amount;
+  if (o.viaMachine) t.viaMachine += o.amount;
   t.commission += o.commissionEstimate;
 }

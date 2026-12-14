@@ -4,7 +4,7 @@ Regenerates `docs/screenshots/` by driving the web build with Playwright.
 
 ```bash
 # 1. API with the fictional demo company
-cd backend && npm run build && DEMO_SEED=true ABM_SIM_SECONDS=3 CORS_ORIGIN=http://localhost:8080 node dist/main.js &
+cd backend && npm run build && DEMO_SEED=true ABM_SIM_SECONDS=8 ABM_SIM_CUSTOMER_SECONDS=12 CORS_ORIGIN=http://localhost:8080 node dist/main.js &
 # 2. Web build served on :8080 (no CDN, so it runs offline)
 cd app && flutter build web --no-web-resources-cdn --dart-define=API_URL=http://localhost:3000
 cd build/web && python3 -m http.server 8080 &

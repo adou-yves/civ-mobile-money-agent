@@ -361,6 +361,7 @@ describe('Kiosk network API (e2e)', () => {
           denomination: 5_000,
           count: pla.cassettes[1].count - 10,
         },
+        ...pla.cassettes.slice(2),
       ],
       dispensedCounter: 0,
       faults: [],
@@ -472,8 +473,195 @@ describe('Kiosk network API (e2e)', () => {
     );
   });
 
+  it('serves deposits and withdrawals through the ABM so the agent never handles cash', async () => {
+    const agent = await login(DEMO_USERS.agents[0]); // Plateau: machine in service
+    const kioskId = agent.body.user.kioskIds[0] as string;
+    const plateau = DEMO_MACHINES[0].serial;
+    const gw = (path: string, body: object, serial = plateau) => {
+      const raw = JSON.stringify(body);
+      const at = new Date().toISOString();
+      return request(server)
+        .post(`/v1/abm/gateway/${path}`)
+        .set('content-type', 'application/json')
+        .set('x-abm-serial', serial)
+        .set('x-abm-timestamp', at)
+        .set('x-abm-signature', signRequest(demoMachineKey(serial), at, raw))
+        .send(raw);
+    };
+    const api = (method: 'get' | 'post', path: string) =>
+      request(server)
+        [method](`/v1/kiosks/${kioskId}${path}`)
+        .set('authorization', agent.auth);
+    const summary = async () => (await api('get', '/summary').expect(200)).body;
+
+    const s0 = await summary();
+    expect(s0.machine).toMatchObject({ serving: true, platform: 'ABM' });
+
+    // Counter cash is refused while the machine can serve the customer.
+    const counter = await api('post', '/operations')
+      .send({
+        clientId: randomUUID(),
+        type: 'CASH_IN',
+        operator: 'ORANGE',
+        amount: 20_000,
+        occurredAt: new Date().toISOString(),
+        customer: { phone: '0707070707' },
+      })
+      .expect(422);
+    expect(counter.body.code).toBe('USE_ABM');
+
+    // Deposit: code → the machine counts the notes → the agent sends the e-money.
+    const depositBody = {
+      clientId: randomUUID(),
+      kind: 'DEPOSIT',
+      operator: 'ORANGE',
+      amount: 50_000,
+      customer: { phone: '0707070707' },
+    };
+    const dep = await api('post', '/machine-orders')
+      .send(depositBody)
+      .expect(201);
+    expect(dep.body.code).toMatch(/^\d{6}$/);
+    // Notes only: no coins in the machine.
+    await api('post', '/machine-orders')
+      .send({ ...depositBody, clientId: randomUUID(), amount: 50_500 })
+      .expect(422);
+    expect(dep.body.status).toBe('WAITING');
+
+    await gw('orders/redeem', {
+      code: '000000' === dep.body.code ? '111111' : '000000',
+    }).expect(404);
+    // Another point's machine cannot use this point's code.
+    await gw(
+      'orders/redeem',
+      { code: dep.body.code },
+      DEMO_MACHINES[2].serial,
+    ).expect(404);
+    const job = await gw('orders/redeem', { code: dep.body.code }).expect(200);
+    expect(job.body).toMatchObject({
+      kind: 'DEPOSIT',
+      amount: 50_000,
+      wallet: 'Orange Money',
+    });
+    // Single use.
+    await gw('orders/redeem', { code: dep.body.code }).expect(404);
+    await gw(`orders/${job.body.id}/complete`, {
+      ok: true,
+      amount: 60_000,
+    }).expect(422);
+    await gw(`orders/${job.body.id}/complete`, {
+      ok: true,
+      amount: 45_000,
+    }).expect(200);
+
+    const s1 = await summary();
+    expect(s1.balances.MACHINE_ABM).toBe(s0.balances.MACHINE_ABM + 45_000);
+    expect(s1.balances.FLOAT_ORANGE).toBe(s0.balances.FLOAT_ORANGE - 45_000);
+    expect(s1.balances.CASH).toBe(s0.balances.CASH);
+    const toSend = (
+      await api('get', `/machine-orders/${dep.body.id}`).expect(200)
+    ).body;
+    expect(toSend).toMatchObject({
+      status: 'TO_SEND',
+      cashAmount: 45_000,
+      code: null,
+    });
+    await api('post', `/machine-orders/${dep.body.id}/sent`)
+      .send({ sentRef: 'CI0001' })
+      .expect(200);
+
+    // Withdrawal: the customer has sent the e-money; the machine pays the notes.
+    const wd = {
+      clientId: randomUUID(),
+      kind: 'WITHDRAWAL',
+      operator: 'MTN',
+      amount: 30_000,
+      customer: { phone: '0505050505' },
+    };
+    const noRef = await api('post', '/machine-orders').send(wd).expect(422);
+    expect(noRef.body.missing).toEqual(['operatorRef']);
+    await api('post', '/machine-orders')
+      .send({ ...wd, amount: 32_500, operatorRef: 'MP777' })
+      .expect(422);
+    const w = await api('post', '/machine-orders')
+      .send({ ...wd, operatorRef: 'MP777' })
+      .expect(201);
+    await api('post', '/machine-orders')
+      .send({ ...wd, clientId: randomUUID(), operatorRef: 'MP777' })
+      .expect(409);
+    const wjob = await gw('orders/redeem', { code: w.body.code }).expect(200);
+    // The machine's counter includes this payout: the next heartbeat must not post it again.
+    const before = (
+      await request(server)
+        .get('/v1/abm/devices')
+        .set('authorization', agent.auth)
+    ).body.find((d: { serial: string }) => d.serial === plateau);
+    await gw(`orders/${wjob.body.id}/complete`, { ok: true }).expect(200);
+    await gw('heartbeat', {
+      state: 'IN_SERVICE',
+      cassettes: before.cassettes,
+      dispensedCounter: before.dispensedCounter + 30_000,
+      faults: [],
+      doorOpen: false,
+    }).expect(200);
+    const s2 = await summary();
+    expect(s2.balances.MACHINE_ABM).toBe(s1.balances.MACHINE_ABM - 30_000);
+    expect(s2.balances.FLOAT_MTN).toBe(s1.balances.FLOAT_MTN + 30_000);
+    expect(s2.balances.FLOAT_ABM).toBe(s1.balances.FLOAT_ABM);
+
+    // A failed payout keeps the withdrawal open until a new code or a refund.
+    const w2 = await api('post', '/machine-orders')
+      .send({
+        ...wd,
+        clientId: randomUUID(),
+        amount: 10_000,
+        operatorRef: 'MP778',
+      })
+      .expect(201);
+    const j2 = await gw('orders/redeem', { code: w2.body.code }).expect(200);
+    await gw(`orders/${j2.body.id}/complete`, {
+      ok: false,
+      message: 'Bourrage',
+    }).expect(200);
+    const list = (await api('get', '/machine-orders').expect(200)).body;
+    const failed = list.find((o: { id: string }) => o.id === w2.body.id);
+    expect(failed).toMatchObject({ status: 'FAILED', needsAction: true });
+    const again = await api(
+      'post',
+      `/machine-orders/${w2.body.id}/reissue`,
+    ).expect(200);
+    expect(again.body.code).toMatch(/^\d{6}$/);
+    expect(again.body.codesIssued).toBe(2);
+    await api('post', `/machine-orders/${w2.body.id}/cancel`).expect(200);
+
+    // Operations served by the machine are in the day's list, with the agent accountable.
+    const ops = (
+      await api('get', '/operations')
+        .query({ day: new Date().toISOString().slice(0, 10) })
+        .expect(200)
+    ).body;
+    expect(
+      ops.filter((o: { viaMachine?: string }) => o.viaMachine === 'ABM').length,
+    ).toBeGreaterThanOrEqual(2);
+
+    // Guessing codes locks the machine's code entry.
+    for (let n = 0; n < 5; n++)
+      await gw('orders/redeem', { code: String(100000 + n) });
+    await gw('orders/redeem', { code: '123456' }).expect(429);
+
+    // A point whose machine is broken falls back to counter cash; no codes there.
+    const adj = await login(DEMO_USERS.agents[1]);
+    const adjKiosk = adj.body.user.kioskIds[0] as string;
+    const r = await request(server)
+      .post(`/v1/kiosks/${adjKiosk}/machine-orders`)
+      .set('authorization', adj.auth)
+      .send({ ...wd, clientId: randomUUID(), operatorRef: 'MP900' })
+      .expect(422);
+    expect(r.body.reason).toBe('FAULT');
+  });
+
   it('runs a counter day for an agent: serve, retry offline, refuse, reconcile', async () => {
-    const agent = await login(DEMO_USERS.agents[0]);
+    const agent = await login(DEMO_USERS.agents[2]); // Yopougon: no machine
     const kioskId = agent.body.user.kioskIds[0] as string;
     const before = (
       await request(server)
@@ -563,7 +751,7 @@ describe('Kiosk network API (e2e)', () => {
       .query({ day: DAY })
       .set('authorization', agent.auth)
       .expect(200);
-    expect(ops.body[0].recordedByName).toBe('Awa Koné');
+    expect(ops.body[0].recordedByName).toBe('Fatou Traoré');
   });
 
   it('gives head office a network dashboard and moves float between points', async () => {

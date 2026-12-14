@@ -85,6 +85,7 @@ export class NetworkService {
         area.cashIn += dayTotals.cashIn;
         area.cashOut += dayTotals.cashOut;
         area.abmDispensed += dayTotals.abmDispensed;
+        area.viaMachine += dayTotals.viaMachine;
         area.commission += dayTotals.commission;
       }
       for (const a of accounts) holdings[a] += balances[a] ?? 0;

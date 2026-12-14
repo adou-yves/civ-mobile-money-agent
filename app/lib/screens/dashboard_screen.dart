@@ -108,8 +108,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             _Kpi('Opérations', '${total['operations']}'),
                             _Kpi('Dépôts', formatXof(total['cashIn'] as int)),
                             _Kpi('Retraits', formatXof(total['cashOut'] as int)),
-                            if (machines.isNotEmpty)
-                              _Kpi('Retraits GAB', formatXof(total['abmDispensed'] as int? ?? 0)),
+                            if (machines.isNotEmpty) ...[
+                              _Kpi(
+                                'Dépôts et retraits via GAB',
+                                _share(
+                                  total['viaMachine'] as int? ?? 0,
+                                  (total['cashIn'] as int) + (total['cashOut'] as int),
+                                ),
+                              ),
+                              _Kpi('Retraits carte GAB', formatXof(total['abmDispensed'] as int? ?? 0)),
+                            ],
                             _Kpi('Commissions estimées', formatXof(total['commission'] as int)),
                           ],
                         ),
@@ -160,7 +168,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             leading: AccountAvatar(account: p.isAbm ? p.machineAccount : p.floatAccount),
                             title: p.name,
                             subtitle: p.isAbm
-                                ? "${formatXof(byOperator[p.code]?['abmDispensed'] as int? ?? 0)} retirés aujourd'hui"
+                                ? "${formatXof(byOperator[p.code]?['abmDispensed'] as int? ?? 0)} en retraits carte aujourd'hui"
                                 : '${byOperator[p.code]?['operations'] ?? 0} opérations',
                             value: formatXof(holdings[p.isAbm ? p.machineAccount : p.floatAccount] ?? 0),
                           ),
@@ -282,3 +290,5 @@ class _Row extends StatelessWidget {
     ),
   );
 }
+
+String _share(int part, int whole) => whole == 0 ? '0 %' : '${(part * 100 / whole).round()} %';

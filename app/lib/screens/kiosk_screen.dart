@@ -9,6 +9,7 @@ import '../session.dart';
 import '../ui.dart';
 import 'abm_screen.dart';
 import 'change_pin_screen.dart';
+import 'machine_order_screen.dart';
 import 'reconcile_screen.dart';
 import 'record_screen.dart';
 
@@ -52,11 +53,32 @@ class _KioskScreenState extends State<KioskScreen> {
     ),
   );
 
+  /// Deposits and withdrawals go through the point's ABM when it can serve:
+  /// the agent never touches the notes. Otherwise, counter cash as before.
+  void _customer(String kind) {
+    if (state.machineServes && state.machineFirst) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => MachineOrderScreen(state: state, kind: kind),
+        ),
+      ).then((_) => _refresh());
+    } else {
+      _record(type: kind == 'DEPOSIT' ? OperationType.cashIn : OperationType.cashOut);
+    }
+  }
+
+  void _openOrder(Map<String, dynamic> o) => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => OrderScreen(state: state, order: o),
+    ),
+  ).then((_) => _refresh());
+
   @override
   Widget build(BuildContext context) {
     final k = widget.kiosk;
     final isAgent = !widget.session.isAdmin;
-    final abm = Platforms.active.where((p) => p.isAbm).firstOrNull;
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
@@ -127,21 +149,14 @@ class _KioskScreenState extends State<KioskScreen> {
                             icon: Icons.south_west,
                             label: 'Dépôt',
                             color: Brand.accent,
-                            onTap: () => _record(type: OperationType.cashIn),
+                            onTap: () => _customer('DEPOSIT'),
                           ),
                           QuickAction(
                             icon: Icons.north_east,
                             label: 'Retrait',
                             color: Brand.danger,
-                            onTap: () => _record(type: OperationType.cashOut),
+                            onTap: () => _customer('WITHDRAWAL'),
                           ),
-                          if (abm != null && hasAbm)
-                            QuickAction(
-                              icon: Icons.atm,
-                              label: 'GAB',
-                              color: Color(abm.color),
-                              onTap: () => _record(type: OperationType.abmLoad, platform: abm),
-                            ),
                           QuickAction(icon: Icons.add, label: 'Autre', onTap: () => _record()),
                           QuickAction(
                             icon: Icons.fact_check_outlined,
@@ -153,7 +168,21 @@ class _KioskScreenState extends State<KioskScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
+                      if (state.machines.isNotEmpty)
+                        _MachineBanner(serves: state.machineServes, reason: state.machine['reason'] as String?),
+                      const SizedBox(height: 12),
+                      if (state.openOrders.isNotEmpty) ...[
+                        Section(
+                          title: 'Au GAB',
+                          trailing: Text(
+                            '${state.openOrders.length} en cours',
+                            style: const TextStyle(color: Brand.muted),
+                          ),
+                          children: [for (final o in state.openOrders) _OrderRow(order: o, onTap: () => _openOrder(o))],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       if (!state.online) ...[
                         const Card(
                           child: ListTile(
@@ -269,6 +298,7 @@ class _OperationRow extends StatelessWidget {
         : operator.isAbm
         ? operator.machineAccount
         : operator.floatAccount;
+    final viaMachine = op['viaMachine'] != null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
@@ -284,7 +314,8 @@ class _OperationRow extends StatelessWidget {
                   style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
                 ),
                 Text(
-                  '$time · ${op['recordedByName'] ?? ''}${op['kycRequired'] == true ? ' · pièce relevée' : ''}',
+                  '$time · ${viaMachine ? 'au GAB · ' : ''}${op['recordedByName'] ?? ''}'
+                  '${op['kycRequired'] == true ? ' · pièce relevée' : ''}',
                   style: const TextStyle(color: Brand.muted, fontSize: 12.5),
                 ),
               ],
@@ -295,6 +326,87 @@ class _OperationRow extends StatelessWidget {
             style: TextStyle(fontWeight: FontWeight.w600, color: incoming ? Brand.accent : const Color(0xFF14202B)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Tells the agent where the customer's notes go today.
+class _MachineBanner extends StatelessWidget {
+  const _MachineBanner({required this.serves, required this.reason});
+  final bool serves;
+  final String? reason;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: serves ? const Color(0xFFE6F8F1) : const Color(0xFFFFF4E6),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Row(
+      children: [
+        Icon(serves ? Icons.atm : Icons.warning_amber_rounded, color: serves ? Brand.accent : Brand.warning),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            serves
+                ? 'Dépôts et retraits par le GAB : le client met ou retire ses billets avec un code, vous ne touchez pas aux espèces.'
+                : '${machineReasonLabel(reason)} : dépôts et retraits au guichet en attendant.',
+            style: const TextStyle(fontSize: 13.5),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// A deposit or withdrawal at the machine that still needs someone.
+class _OrderRow extends StatelessWidget {
+  const _OrderRow({required this.order, required this.onTap});
+  final Map<String, dynamic> order;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = order['kind'] as String;
+    final wallet = Platforms.byCode(order['operator'] as String?);
+    final (label, color) = orderStatusLabel(kind, order['status'] as String);
+    final title = '${kind == 'DEPOSIT' ? 'Dépôt' : 'Retrait'} ${formatXof((order['amount'] as num).toInt())}';
+    return Semantics(
+      button: true,
+      label: '$title, $label',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            children: [
+              AccountAvatar(account: wallet?.floatAccount ?? 'CASH'),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                    Text(
+                      label,
+                      style: TextStyle(color: Color(color), fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+              if (order['code'] != null)
+                Text(
+                  order['code'] as String,
+                  style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2, color: Brand.primary),
+                ),
+              const Icon(Icons.chevron_right, color: Brand.muted),
+            ],
+          ),
+        ),
       ),
     );
   }

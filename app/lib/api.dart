@@ -37,6 +37,15 @@ class ApiException implements Exception {
       'this ABM is connected: its withdrawals are recorded automatically' =>
         'Ce GAB est connecté : ses retraits sont enregistrés automatiquement',
       _ when raw.endsWith('is already registered') => 'Ce numéro de série est déjà enregistré',
+      'the ABM at this point serves this operation: give the customer a code' =>
+        'Le GAB du point sert cette opération : donnez un code au client',
+      'no ABM can serve customers at this point right now' => 'Le GAB ne peut pas servir le client pour le moment',
+      'the machine does not hold enough cash for this withdrawal' => 'Le GAB n’a pas assez de billets pour ce retrait',
+      _ when raw.startsWith('the machine pays multiples of ') =>
+        'Le GAB paie des multiples de ${formatXof(int.tryParse(raw.split(' ')[5]) ?? 5000)}',
+      _ when raw.startsWith('the machine takes notes only') => 'Le GAB ne prend que des billets : multiple de 1 000 F',
+      _ when raw.startsWith('operator reference ') => 'Cette référence opérateur est déjà enregistrée',
+      'this operation can no longer be cancelled' => 'Cette opération ne peut plus être annulée',
       _ => raw,
     };
   }
@@ -101,14 +110,34 @@ class Api implements SyncApi {
 
   Future<Map<String, int>> balances(String kioskId) async => (await summary(kioskId)).$1;
 
-  /// Balances per account and the accounts below their alert threshold.
-  Future<(Map<String, int>, Set<String>)> summary(String kioskId) async {
+  /// Balances per account, the accounts below their alert threshold, and
+  /// whether the point's ABM serves customers right now.
+  Future<(Map<String, int>, Set<String>, Map<String, dynamic>)> summary(String kioskId) async {
     final body = await _get('/kiosks/$kioskId/summary');
     return (
       (body['balances'] as Map).map((k, v) => MapEntry(k as String, (v as num).toInt())),
       {for (final a in body['alerts'] as List) a['account'] as String},
+      ((body['machine'] as Map?) ?? const {}).cast<String, dynamic>(),
     );
   }
+
+  // Deposits and withdrawals the customer completes at the ABM with a code.
+
+  Future<List<Map<String, dynamic>>> machineOrders(String kioskId) async =>
+      (await _get('/kiosks/$kioskId/machine-orders') as List).cast<Map<String, dynamic>>();
+
+  Future<Map<String, dynamic>> machineOrder(String kioskId, String id) async =>
+      (await _get('/kiosks/$kioskId/machine-orders/$id') as Map).cast<String, dynamic>();
+
+  Future<Map<String, dynamic>> createMachineOrder(String kioskId, Map<String, dynamic> body) async =>
+      (await _post('/kiosks/$kioskId/machine-orders', body) as Map).cast<String, dynamic>();
+
+  Future<Map<String, dynamic>> machineOrderAction(
+    String kioskId,
+    String id,
+    String action, [
+    Object body = const {},
+  ]) async => (await _post('/kiosks/$kioskId/machine-orders/$id/$action', body) as Map).cast<String, dynamic>();
 
   Future<List<Map<String, dynamic>>> operations(String kioskId, String day) async =>
       (await _get('/kiosks/$kioskId/operations', {'day': day}) as List).cast<Map<String, dynamic>>();

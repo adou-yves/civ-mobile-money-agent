@@ -72,4 +72,20 @@ await step('42-journal', async () => {
   await page.getByRole('button', { name: 'Back' }).click(); await page.waitForTimeout(800);
   await page.getByRole('button', { name: /Journal de sécurité/ }).click(); await page.waitForTimeout(1500);
 });
+// Cocody's machine runs low: the cash-in-transit company brings notes for head office.
+await step('43-replenish-form', async () => {
+  await page.getByRole('button', { name: 'Back' }).click(); await page.waitForTimeout(800);
+  await tab('Points de vente');
+  await page.getByRole('button', { name: /Ouvrir Cocody/ }).first().click(); await page.waitForTimeout(2000);
+  await page.getByRole('button', { name: 'Autre', exact: true }).click(); await page.waitForTimeout(900);
+  await page.getByRole('button', { name: 'GAB / ABM' }).click(); await page.waitForTimeout(500);
+  await page.getByRole('checkbox', { name: 'Approvisionnement du GAB' }).click(); await page.waitForTimeout(500);
+  await fill(page, 'Montant', '1500000');
+});
+await step('44-after-replenish', async () => {
+  await page.getByRole('button', { name: /^Enregistrer/ }).click();
+  // The machine's next report shows the new notes in its cassettes.
+  await page.waitForTimeout(10000);
+  await page.getByRole('button', { name: /Synchronisé|Hors ligne/ }).click(); await page.waitForTimeout(2000);
+});
 await browser.close();

@@ -2,8 +2,11 @@
 // Plays one ABM gateway over HTTP, exactly as a real machine would talk to the API.
 // Usage: node tools/abm-sim/sim.mjs <serial> <key> [api] [seconds]
 //   demo: node tools/abm-sim/sim.mjs GAB-PLA-0001 demo-key-GAB-PLA-0001
+// While it runs, type an agent's 6-digit code and Enter: the machine takes the
+// customer's notes (deposit) or pays them (withdrawal), as at a real machine.
 // Start the API with ABM_SIMULATOR=false so this script is the only one driving the machine.
 import { createHmac } from 'node:crypto';
+import { createInterface } from 'node:readline';
 
 const [serial, key, api = 'http://localhost:3000', every = '20'] = process.argv.slice(2);
 if (!serial || !key) {
@@ -14,6 +17,7 @@ if (!serial || !key) {
 let cassettes = [
   { position: 1, denomination: 10_000, count: 150 },
   { position: 2, denomination: 5_000, count: 200 },
+  { position: 3, denomination: 1_000, count: 300 },
 ];
 let counter = 0;
 let state = 'IN_SERVICE';
@@ -65,6 +69,30 @@ async function beat() {
   }
 }
 
+/** A customer types an agent's code at the machine. */
+async function useCode(code) {
+  const job = await call('orders/redeem', { code });
+  console.log(`code ok: ${job.kind} ${job.amount} F on ${job.wallet}`);
+  if (job.kind === 'WITHDRAWAL') {
+    if (!withdraw(job.amount)) {
+      await call(`orders/${job.id}/complete`, { ok: false, message: 'not enough notes' });
+      return console.log('could not pay: reported as failed');
+    }
+  } else {
+    // Recyclers put deposited notes back into the cassettes.
+    cassettes[0].count += Math.floor(job.amount / 10_000);
+    cassettes[1].count += Math.floor((job.amount % 10_000) / 5_000);
+    cassettes[2].count += Math.round((job.amount % 5_000) / 1_000);
+  }
+  await call(`orders/${job.id}/complete`, { ok: true, amount: job.amount });
+  console.log(job.kind === 'WITHDRAWAL' ? 'notes paid' : 'notes taken');
+}
+
 console.log(`${serial} connected to ${api}, heartbeat every ${every} s`);
+console.log('type a 6-digit code and Enter to play a customer at the machine');
+createInterface({ input: process.stdin }).on('line', (l) => {
+  const code = l.trim();
+  if (/^\d{6}$/.test(code)) useCode(code).catch((e) => console.error(e.message));
+});
 await beat();
 setInterval(() => beat().catch((e) => console.error(e.message)), Number(every) * 1000);
