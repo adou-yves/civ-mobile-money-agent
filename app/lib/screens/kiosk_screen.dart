@@ -6,11 +6,13 @@ import '../kiosk_state.dart';
 import '../models.dart';
 import '../offline_queue.dart';
 import '../session.dart';
+import '../ui.dart';
+import 'abm_screen.dart';
 import 'change_pin_screen.dart';
 import 'reconcile_screen.dart';
 import 'record_screen.dart';
 
-/// One point of sale: what the agent sees all day, and what a manager sees
+/// One point of sale: what the agent sees all day, and what head office sees
 /// when opening a point from the network view.
 class KioskScreen extends StatefulWidget {
   const KioskScreen({super.key, required this.session, required this.prefs, required this.kiosk});
@@ -43,187 +45,257 @@ class _KioskScreenState extends State<KioskScreen> {
     }
   }
 
+  void _record({OperationType? type, Platform? platform}) => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => RecordScreen(state: state, isAdmin: widget.session.isAdmin, type: type, platform: platform),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final k = widget.kiosk;
     final isAgent = !widget.session.isAdmin;
+    final abm = Platforms.active.where((p) => p.isAbm).firstOrNull;
     return ListenableBuilder(
       listenable: state,
-      builder: (context, _) => Scaffold(
-        appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(k['name'] as String),
-              Text('${k['code']} · ${k['commune']}', style: Theme.of(context).textTheme.bodySmall),
-            ],
-          ),
-          actions: [
-            if (state.pendingCount > 0)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Chip(label: Text('${state.pendingCount} en attente')),
-              ),
-            IconButton(
-              tooltip: 'Synchroniser',
-              icon: Icon(state.online ? Icons.cloud_done : Icons.cloud_off),
-              onPressed: _refresh,
-            ),
-            if (isAgent)
-              PopupMenuButton<String>(
-                tooltip: 'Menu',
-                onSelected: (v) => v == 'pin'
-                    ? Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => ChangePinScreen(session: widget.session)),
-                      )
-                    : widget.session.signOut(),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'pin', child: Text('Changer mon code PIN')),
-                  PopupMenuItem(value: 'out', child: Text('Déconnexion')),
-                ],
-              ),
-          ],
-        ),
-        body: RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (isAgent) Text('Bonjour ${widget.session.userName}', style: Theme.of(context).textTheme.titleMedium),
-              if (!state.online)
-                const Card(
-                  child: ListTile(
-                    leading: Icon(Icons.wifi_off),
-                    title: Text('Hors ligne'),
-                    subtitle: Text('Les opérations sont gardées sur le téléphone et envoyées dès le retour du réseau.'),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              _BalanceGrid(balances: state.balances),
-              if (state.rejected.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Text('Opérations refusées', style: Theme.of(context).textTheme.titleMedium),
-                for (final e in state.rejected.entries)
-                  ListTile(
-                    leading: const Icon(Icons.error_outline, color: Colors.red),
-                    title: Text(e.value),
-                    trailing: IconButton(
-                      tooltip: 'Supprimer',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => state.discard(e.key),
-                    ),
-                  ),
-              ],
-              const SizedBox(height: 16),
-              Text(
-                "Opérations d'aujourd'hui (${state.operations.length})",
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              for (final o in state.operations.take(30)) _OperationTile(op: o),
-            ],
-          ),
-        ),
-        bottomNavigationBar: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
+      builder: (context, _) {
+        final b = state.balances;
+        int sum(bool Function(String) f) => b.entries.where((e) => f(e.key)).fold(0, (a, e) => a + e.value);
+        final wallets = sum((a) => a.startsWith('FLOAT_') && Platforms.byCode(a.substring(6))?.isAbm != true);
+        final inMachines = sum((a) => a.startsWith('MACHINE_'));
+        final hasAbm = state.machines.isNotEmpty || (b.keys.any((a) => a.startsWith('MACHINE_')) && inMachines > 0);
+        return Scaffold(
+          appBar: AppBar(
+            toolbarHeight: 64,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Nouvelle opération'),
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => RecordScreen(state: state, isAdmin: widget.session.isAdmin),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: const Text('Clôture du jour'),
-                    onPressed: () =>
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => ReconcileScreen(state: state))),
-                  ),
+                Text(isAgent ? 'Bonjour ${widget.session.userName.split(' ').first}' : k['name'] as String),
+                Text(
+                  isAgent ? '${k['name']} · ${k['code']}' : '${k['code']} · ${k['commune']}',
+                  style: const TextStyle(fontSize: 13, color: Brand.muted, fontWeight: FontWeight.w400),
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BalanceGrid extends StatelessWidget {
-  const _BalanceGrid({required this.balances});
-  final Map<String, int> balances;
-
-  @override
-  Widget build(BuildContext context) {
-    final items = [for (final a in balances.keys) (a, accountLabel(a), Color(accountColor(a)))];
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final (account, label, color) in items)
-          SizedBox(
-            width: 168,
-            child: Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        CircleAvatar(backgroundColor: color, radius: 6),
-                        const SizedBox(width: 6),
-                        Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      balances[account] == null ? '—' : formatXof(balances[account]!),
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                    ),
+            actions: [
+              IconButton(
+                tooltip: state.online ? 'Synchronisé' : 'Hors ligne, réessayer',
+                icon: Icon(state.online ? Icons.cloud_done_outlined : Icons.cloud_off, color: Brand.primary),
+                onPressed: _refresh,
+              ),
+              if (isAgent)
+                PopupMenuButton<String>(
+                  tooltip: 'Menu',
+                  onSelected: (v) => v == 'pin'
+                      ? Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => ChangePinScreen(session: widget.session)),
+                        )
+                      : widget.session.signOut(),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'pin', child: Text('Changer mon code PIN')),
+                    PopupMenuItem(value: 'out', child: Text('Déconnexion')),
                   ],
                 ),
-              ),
+            ],
+          ),
+          body: RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              children: [
+                Constrained(
+                  maxWidth: 720,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      HeroCard(
+                        label: 'Valeur du point',
+                        amount: state.total,
+                        badge: state.pendingCount > 0 ? Pill('${state.pendingCount} en attente', Colors.white) : null,
+                        lines: [
+                          ('Espèces', b['CASH'] ?? 0),
+                          ('Mobile money', wallets),
+                          if (hasAbm) ('Dans le GAB', inMachines),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          QuickAction(
+                            icon: Icons.south_west,
+                            label: 'Dépôt',
+                            color: Brand.accent,
+                            onTap: () => _record(type: OperationType.cashIn),
+                          ),
+                          QuickAction(
+                            icon: Icons.north_east,
+                            label: 'Retrait',
+                            color: Brand.danger,
+                            onTap: () => _record(type: OperationType.cashOut),
+                          ),
+                          if (abm != null && hasAbm)
+                            QuickAction(
+                              icon: Icons.atm,
+                              label: 'GAB',
+                              color: Color(abm.color),
+                              onTap: () => _record(type: OperationType.abmLoad, platform: abm),
+                            ),
+                          QuickAction(icon: Icons.add, label: 'Autre', onTap: () => _record()),
+                          QuickAction(
+                            icon: Icons.fact_check_outlined,
+                            label: 'Clôture',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => ReconcileScreen(state: state)),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      if (!state.online) ...[
+                        const Card(
+                          child: ListTile(
+                            leading: Icon(Icons.wifi_off, color: Brand.warning),
+                            title: Text('Hors ligne'),
+                            subtitle: Text('Les opérations restent sur le téléphone et partent au retour du réseau.'),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (state.rejected.isNotEmpty) ...[
+                        Section(
+                          title: 'Opérations refusées',
+                          children: [
+                            for (final e in state.rejected.entries)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.error_outline, color: Brand.danger),
+                                title: Text(e.value),
+                                trailing: IconButton(
+                                  tooltip: 'Supprimer',
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: () => state.discard(e.key),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      for (final m in state.machines) ...[
+                        AbmCard(
+                          machine: m,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => AbmDetailScreen(session: widget.session, id: m['id'] as String),
+                            ),
+                          ).then((_) => _refresh()),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      Section(
+                        title: 'Mes comptes',
+                        children: [
+                          for (final e in b.entries)
+                            if (e.key == 'CASH' || e.value != 0 || state.low.contains(e.key))
+                              _AccountRow(account: e.key, amount: e.value, low: state.low.contains(e.key)),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Section(
+                        title: "Aujourd'hui",
+                        trailing: Text(
+                          '${state.operations.length} opérations',
+                          style: const TextStyle(color: Brand.muted),
+                        ),
+                        children: [
+                          if (state.operations.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Text('Aucune opération pour le moment.'),
+                            ),
+                          for (final o in state.operations.take(40)) _OperationRow(op: o),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
-      ],
+        );
+      },
     );
   }
 }
 
-class _OperationTile extends StatelessWidget {
-  const _OperationTile({required this.op});
+class _AccountRow extends StatelessWidget {
+  const _AccountRow({required this.account, required this.amount, required this.low});
+  final String account;
+  final int amount;
+  final bool low;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Row(
+      children: [
+        AccountAvatar(account: account),
+        const SizedBox(width: 12),
+        Expanded(child: Text(accountLabel(account), style: const TextStyle(fontSize: 15))),
+        if (low) const Padding(padding: EdgeInsets.only(right: 8), child: Pill('Bas', Brand.warning)),
+        Text(formatXof(amount), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+      ],
+    ),
+  );
+}
+
+class _OperationRow extends StatelessWidget {
+  const _OperationRow({required this.op});
   final Map<String, dynamic> op;
 
   @override
   Widget build(BuildContext context) {
     final type = op['type'] as String;
     final operator = Platforms.byCode(op['operator'] as String?);
-    final time = DateFormat.Hm('fr').format(DateTime.parse(op['occurredAt'] as String));
-    final incoming = OperationType.values.where((t) => t.code == type).firstOrNull?.incoming ?? false;
-    return ListTile(
-      dense: true,
-      leading: CircleAvatar(
-        radius: 16,
-        backgroundColor: operator == null ? Colors.grey : Color(operator.color),
-        child: Icon(incoming ? Icons.south_west : Icons.north_east, size: 16, color: Colors.white),
+    final time = DateFormat.Hm('fr').format(DateTime.parse(op['occurredAt'] as String).toLocal());
+    final t = OperationType.values.where((x) => x.code == type).firstOrNull;
+    // From the drawer's point of view: a deposit brings cash in, a withdrawal takes it out.
+    final incoming = t?.incoming ?? false;
+    final account = operator == null
+        ? 'CASH'
+        : operator.isAbm
+        ? operator.machineAccount
+        : operator.floatAccount;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          AccountAvatar(account: account),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${operationLabel(type)} · ${operator?.name ?? 'Caisse'}',
+                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
+                ),
+                Text(
+                  '$time · ${op['recordedByName'] ?? ''}${op['kycRequired'] == true ? ' · pièce relevée' : ''}',
+                  style: const TextStyle(color: Brand.muted, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            signedXof(op['amount'] as int, incoming),
+            style: TextStyle(fontWeight: FontWeight.w600, color: incoming ? Brand.accent : const Color(0xFF14202B)),
+          ),
+        ],
       ),
-      title: Text('${operationLabel(type)} · ${operator?.name ?? 'Espèces'}'),
-      subtitle: Text('$time · ${op['recordedByName'] ?? ''}${op['kycRequired'] == true ? ' · pièce relevée' : ''}'),
-      trailing: Text(formatXof(op['amount'] as int)),
     );
   }
 }

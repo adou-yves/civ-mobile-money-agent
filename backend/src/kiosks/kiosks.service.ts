@@ -36,6 +36,8 @@ import {
   User,
 } from '../store/ledger-store.js';
 import { CreateKioskDto, OperationDto, UpdateKioskDto } from './schemas.js';
+import { dayRange } from './day.js';
+import { AbmService, DEVICE_ACTOR } from '../abm/abm.service.js';
 
 type Meta = { ip?: string };
 
@@ -65,6 +67,7 @@ export class KiosksService {
   constructor(
     private readonly store: LedgerStore,
     private readonly audit: AuditService,
+    private readonly abm: AbmService,
     @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
 
@@ -184,6 +187,16 @@ export class KiosksService {
       );
     }
 
+    if (
+      input.type === 'ABM_DISPENSED' &&
+      input.operator &&
+      (await this.abm.isConnected(kioskId, input.operator))
+    ) {
+      throw new UnprocessableEntityException(
+        'this ABM is connected: its withdrawals are recorded automatically',
+      );
+    }
+
     if (input.operatorRef) {
       const sameRef = await this.store.findByOperatorRef(
         kioskId,
@@ -299,7 +312,11 @@ export class KiosksService {
         meta,
       );
     }
-    return { ...result, posted: post && result.adjustments.length > 0 };
+    return {
+      ...result,
+      posted: post && result.adjustments.length > 0,
+      closed: post,
+    };
   }
 
   async operations(user: User, kioskId: string, day: string) {
@@ -311,7 +328,11 @@ export class KiosksService {
     return (await this.store.listOperations(kioskId, from, to))
       .map((o) => ({
         ...o,
-        recordedByName: users.get(o.recordedBy) ?? o.recordedBy,
+        recordedByName:
+          users.get(o.recordedBy) ??
+          (o.recordedBy.startsWith(DEVICE_ACTOR)
+            ? 'GAB (automatique)'
+            : o.recordedBy),
       }))
       .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
   }
@@ -339,10 +360,7 @@ export class KiosksService {
   }
 }
 
-export function dayRange(day: string): [string, string] {
-  const from = `${day}T00:00:00.000Z`; // Côte d'Ivoire is UTC+0 all year.
-  return [from, new Date(Date.parse(from) + 864e5).toISOString()];
-}
+export { dayRange };
 
 export function addToTotals(t: DayTotals, o: StoredOperation): void {
   t.operations += 1;

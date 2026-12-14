@@ -34,6 +34,9 @@ class ApiException implements Exception {
       'customer details missing' => 'Pièce d’identité du client obligatoire pour ce montant',
       _ when raw.startsWith('PIN too weak') => 'Code PIN trop simple',
       _ when raw.startsWith('platform ') && raw.endsWith('is not active') => 'Plateforme désactivée par le siège',
+      'this ABM is connected: its withdrawals are recorded automatically' =>
+        'Ce GAB est connecté : ses retraits sont enregistrés automatiquement',
+      _ when raw.endsWith('is already registered') => 'Ce numéro de série est déjà enregistré',
       _ => raw,
     };
   }
@@ -96,9 +99,15 @@ class Api implements SyncApi {
 
   Future<List<Map<String, dynamic>>> kiosks() async => (await _get('/kiosks') as List).cast<Map<String, dynamic>>();
 
-  Future<Map<String, int>> balances(String kioskId) async {
+  Future<Map<String, int>> balances(String kioskId) async => (await summary(kioskId)).$1;
+
+  /// Balances per account and the accounts below their alert threshold.
+  Future<(Map<String, int>, Set<String>)> summary(String kioskId) async {
     final body = await _get('/kiosks/$kioskId/summary');
-    return (body['balances'] as Map).map((k, v) => MapEntry(k as String, (v as num).toInt()));
+    return (
+      (body['balances'] as Map).map((k, v) => MapEntry(k as String, (v as num).toInt())),
+      {for (final a in body['alerts'] as List) a['account'] as String},
+    );
   }
 
   Future<List<Map<String, dynamic>>> operations(String kioskId, String day) async =>
@@ -147,4 +156,21 @@ class Api implements SyncApi {
 
   Future<List<Map<String, dynamic>>> audit(String day) async =>
       (await _get('/audit', {'day': day}) as List).cast<Map<String, dynamic>>();
+
+  Future<List<Map<String, dynamic>>> abmDevices() async =>
+      (await _get('/abm/devices') as List).cast<Map<String, dynamic>>();
+
+  Future<Map<String, dynamic>> abmDevice(String id) async =>
+      (await _get('/abm/devices/$id') as Map).cast<String, dynamic>();
+
+  /// Returns the machine and its key, shown only once.
+  Future<Map<String, dynamic>> registerAbm(Map<String, dynamic> body) async =>
+      (await _post('/abm/devices', body) as Map).cast<String, dynamic>();
+
+  Future<void> abmCommand(String id, String type) => _post('/abm/devices/$id/commands', {'type': type});
+
+  Future<void> setAbmEnabled(String id, bool enabled) => _patch('/abm/devices/$id', {'enabled': enabled});
+
+  Future<String> rotateAbmKey(String id) async =>
+      (await _post('/abm/devices/$id/rotate-key', {}) as Map)['key'] as String;
 }

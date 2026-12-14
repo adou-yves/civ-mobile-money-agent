@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../models.dart';
 import '../session.dart';
+import '../ui.dart';
 import 'change_pin_screen.dart';
 
 /// Head office settings: platforms (mobile money and ABM), security journal, own PIN.
@@ -13,26 +14,39 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
     children: [
-      ListTile(
-        leading: const Icon(Icons.hub_outlined),
-        title: const Text('Plateformes'),
-        subtitle: const Text('Orange Money, MTN, Moov, Wave, GAB / ABM… ajouter ou désactiver'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PlatformsScreen(session: session))),
-      ),
-      ListTile(
-        leading: const Icon(Icons.policy_outlined),
-        title: const Text('Journal de sécurité'),
-        subtitle: const Text('Connexions, échecs, blocages, modifications'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AuditScreen(session: session))),
-      ),
-      ListTile(
-        leading: const Icon(Icons.lock_outline),
-        title: const Text('Changer mon code PIN'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChangePinScreen(session: session))),
+      Constrained(
+        child: Section(
+          title: 'Administration',
+          children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.hub_outlined),
+              title: const Text('Plateformes'),
+              subtitle: const Text('Orange Money, MTN, Moov, Wave, GAB / ABM… ajouter ou désactiver'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () =>
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => PlatformsScreen(session: session))),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.policy_outlined),
+              title: const Text('Journal de sécurité'),
+              subtitle: const Text('Connexions, échecs, blocages, modifications'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AuditScreen(session: session))),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.lock_outline),
+              title: const Text('Changer mon code PIN'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () =>
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => ChangePinScreen(session: session))),
+            ),
+          ],
+        ),
       ),
     ],
   );

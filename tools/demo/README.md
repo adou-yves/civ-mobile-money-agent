@@ -4,11 +4,13 @@ Regenerates `docs/screenshots/` by driving the web build with Playwright.
 
 ```bash
 # 1. API with the fictional demo company
-cd backend && npm run build && DEMO_SEED=true CORS_ORIGIN=http://localhost:8080 node dist/main.js &
+cd backend && npm run build && DEMO_SEED=true ABM_SIM_SECONDS=3 CORS_ORIGIN=http://localhost:8080 node dist/main.js &
 # 2. Web build served on :8080 (no CDN, so it runs offline)
 cd app && flutter build web --no-web-resources-cdn --dart-define=API_URL=http://localhost:3000
 cd build/web && python3 -m http.server 8080 &
 # 3. Screenshots (needs Google Chrome at /usr/bin/google-chrome)
 cd tools/demo && npm install && mkdir -p /tmp/demo/shots
 node agent.mjs && node security.mjs && node manager.mjs
+# Optional: one machine over signed HTTP, like real hardware (API with ABM_SIMULATOR=false)
+node ../abm-sim/sim.mjs GAB-PLA-0001 demo-key-GAB-PLA-0001
 ```

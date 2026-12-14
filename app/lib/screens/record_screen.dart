@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import '../kiosk_state.dart';
 import '../models.dart';
+import '../ui.dart';
 
 /// Amount from which the form asks for the customer's ID. Keep in line with the
 /// backend's KYC policy, which is the authority (it rejects missing ID anyway).
@@ -10,8 +11,12 @@ const idRequiredFromXof = int.fromEnvironment('KYC_ID_REQUIRED_FROM_XOF', defaul
 
 /// Records one operation in three taps: platform, type, amount.
 class RecordScreen extends StatefulWidget {
-  const RecordScreen({super.key, required this.state, this.isAdmin = false});
+  const RecordScreen({super.key, required this.state, this.isAdmin = false, this.type, this.platform});
   final KioskState state;
+
+  /// Preselected by the home screen's shortcuts (Dépôt, Retrait, GAB).
+  final OperationType? type;
+  final Platform? platform;
 
   /// Only head office may add or withdraw the company's own funds.
   final bool isAdmin;
@@ -24,8 +29,9 @@ class _RecordScreenState extends State<RecordScreen> {
   final _form = GlobalKey<FormState>();
 
   /// null = the cash drawer itself (head office capital movements).
-  Platform? _platform = Platforms.active.firstOrNull;
-  late OperationType _type = _types.first;
+  late Platform? _platform =
+      widget.platform ?? Platforms.active.where((p) => !p.isAbm).firstOrNull ?? Platforms.active.firstOrNull;
+  late OperationType _type = _types.contains(widget.type) ? widget.type! : _types.first;
   final _amount = TextEditingController();
   final _phone = TextEditingController();
   final _ref = TextEditingController();
@@ -36,12 +42,13 @@ class _RecordScreenState extends State<RecordScreen> {
     final p = _platform;
     if (p == null) return [OperationType.capitalDeposit, OperationType.capitalWithdrawal];
     return [
-      ...p.agentTypes,
+      // A connected ABM reports its withdrawals by itself.
+      ...p.agentTypes.where((t) => t != OperationType.abmDispensed || !widget.state.isConnected(p.code)),
       if (widget.isAdmin) ...[OperationType.capitalDeposit, OperationType.capitalWithdrawal],
     ];
   }
 
-  int get _amountValue => int.tryParse(_amount.text.replaceAll(RegExp(r'\s'), '')) ?? 0;
+  int get _amountValue => parseAmount(_amount.text);
   bool get _needsId => _type.involvesCustomer && _amountValue >= idRequiredFromXof;
 
   String _help(OperationType t) => switch (t) {
@@ -87,113 +94,191 @@ class _RecordScreenState extends State<RecordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    const label = TextStyle(fontSize: 13, color: Brand.muted, fontWeight: FontWeight.w600);
     return Scaffold(
-      appBar: AppBar(title: const Text('Nouvelle opération')),
+      appBar: AppBar(title: Text(_type.label)),
       body: Form(
         key: _form,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: [
-            Text('1. Plateforme', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final p in Platforms.active)
-                  ChoiceChip(
-                    label: Text(p.name),
-                    avatar: Icon(p.isAbm ? Icons.atm : Icons.phone_android, color: Color(p.color)),
-                    selected: _platform?.code == p.code,
-                    onSelected: (_) => _pick(p),
+            Constrained(
+              maxWidth: 560,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('PLATEFORME', style: label),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final p in Platforms.active)
+                        _PlatformTile(
+                          name: p.name,
+                          account: p.isAbm ? p.machineAccount : p.floatAccount,
+                          selected: _platform?.code == p.code,
+                          onTap: () => _pick(p),
+                        ),
+                      if (widget.isAdmin)
+                        _PlatformTile(
+                          name: 'Caisse (fonds)',
+                          account: 'CASH',
+                          selected: _platform == null,
+                          onTap: () => _pick(null),
+                        ),
+                    ],
                   ),
-                if (widget.isAdmin)
-                  ChoiceChip(
-                    label: const Text('Caisse (fonds)'),
-                    avatar: const Icon(Icons.account_balance_wallet_outlined),
-                    selected: _platform == null,
-                    onSelected: (_) => _pick(null),
+                  const SizedBox(height: 20),
+                  const Text('OPÉRATION', style: label),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final t in _types)
+                        ChoiceChip(
+                          label: Text(t.label),
+                          showCheckmark: false,
+                          selected: _type == t,
+                          onSelected: (_) => setState(() => _type = t),
+                        ),
+                    ],
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('2. Opération', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final t in _types)
-                  ChoiceChip(label: Text(t.label), selected: _type == t, onSelected: (_) => setState(() => _type = t)),
-              ],
-            ),
-            if (_help(_type).isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(_help(_type), style: theme.textTheme.bodySmall),
-              ),
-            const SizedBox(height: 16),
-            Text('3. Montant', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
-            TextFormField(
-              key: const Key('amount'),
-              controller: _amount,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              style: theme.textTheme.headlineSmall,
-              decoration: const InputDecoration(labelText: 'Montant', suffixText: 'F CFA'),
-              onChanged: (_) => setState(() {}),
-              validator: (_) => _amountValue > 0 ? null : 'Saisir un montant',
-            ),
-            if (_type.involvesCustomer) ...[
-              const SizedBox(height: 16),
-              TextFormField(
-                key: const Key('phone'),
-                controller: _phone,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Téléphone du client', prefixText: '+225 '),
-                validator: (v) => RegExp(r'^\d{10}$').hasMatch(v?.trim() ?? '') ? null : '10 chiffres',
-              ),
-            ],
-            if (_needsId) ...[
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: _idType,
-                decoration: const InputDecoration(labelText: "Pièce d'identité"),
-                items: const [
-                  DropdownMenuItem(value: 'CNI', child: Text("Carte nationale d'identité")),
-                  DropdownMenuItem(value: 'PASSPORT', child: Text('Passeport')),
-                  DropdownMenuItem(value: 'ATTESTATION', child: Text("Attestation d'identité")),
-                  DropdownMenuItem(value: 'CONSULAR_CARD', child: Text('Carte consulaire')),
-                  DropdownMenuItem(value: 'OTHER', child: Text('Autre')),
+                  if (_help(_type).isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(_help(_type), style: const TextStyle(color: Brand.muted, fontSize: 13)),
+                    ),
+                  const SizedBox(height: 20),
+                  const Text('MONTANT', style: label),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    key: const Key('amount'),
+                    controller: _amount,
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [ThousandsFormatter()],
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700),
+                    decoration: const InputDecoration(labelText: 'Montant', suffixText: 'F CFA', hintText: '0'),
+                    onChanged: (_) => setState(() {}),
+                    validator: (_) => _amountValue > 0 ? null : 'Saisir un montant',
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final v in const [5000, 10000, 25000, 50000, 100000])
+                        ActionChip(
+                          label: Text(formatXof(v).replaceAll(' F CFA', '')),
+                          onPressed: () => setState(() {
+                            _amount.text = ThousandsFormatter()
+                                .formatEditUpdate(TextEditingValue.empty, TextEditingValue(text: '$v'))
+                                .text;
+                          }),
+                        ),
+                    ],
+                  ),
+                  if (_type.involvesCustomer) ...[
+                    const SizedBox(height: 20),
+                    const Text('CLIENT', style: label),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      key: const Key('phone'),
+                      controller: _phone,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(labelText: 'Téléphone du client', prefixText: '+225 '),
+                      validator: (v) => RegExp(r'^\d{10}$').hasMatch(v?.trim() ?? '') ? null : '10 chiffres',
+                    ),
+                  ],
+                  if (_needsId) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: _idType,
+                      decoration: const InputDecoration(labelText: "Pièce d'identité"),
+                      items: const [
+                        DropdownMenuItem(value: 'CNI', child: Text("Carte nationale d'identité")),
+                        DropdownMenuItem(value: 'PASSPORT', child: Text('Passeport')),
+                        DropdownMenuItem(value: 'ATTESTATION', child: Text("Attestation d'identité")),
+                        DropdownMenuItem(value: 'CONSULAR_CARD', child: Text('Carte consulaire')),
+                        DropdownMenuItem(value: 'OTHER', child: Text('Autre')),
+                      ],
+                      onChanged: (v) => setState(() => _idType = v),
+                      validator: (v) => v == null ? 'Obligatoire à partir de ${formatXof(idRequiredFromXof)}' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _idNumber,
+                      decoration: const InputDecoration(labelText: 'Numéro de la pièce'),
+                      validator: (v) => (v?.trim().isEmpty ?? true) ? 'Obligatoire' : null,
+                    ),
+                  ],
+                  if (_platform != null && !_platform!.isAbm) ...[
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _ref,
+                      decoration: const InputDecoration(
+                        labelText: 'Référence opérateur (SMS)',
+                        helperText: 'Facultatif, évite les doublons',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: _save,
+                    child: Text(_amountValue > 0 ? 'Enregistrer ${formatXof(_amountValue)}' : 'Enregistrer'),
+                  ),
                 ],
-                onChanged: (v) => setState(() => _idType = v),
-                validator: (v) => v == null ? 'Obligatoire à partir de ${formatXof(idRequiredFromXof)}' : null,
               ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _idNumber,
-                decoration: const InputDecoration(labelText: 'Numéro de la pièce'),
-                validator: (v) => (v?.trim().isEmpty ?? true) ? 'Obligatoire' : null,
-              ),
-            ],
-            if (_platform != null && !_platform!.isAbm) ...[
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _ref,
-                decoration: const InputDecoration(labelText: 'Référence opérateur (SMS)', helperText: 'Facultatif'),
-              ),
-            ],
-            const SizedBox(height: 24),
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-              onPressed: _save,
-              child: const Text('Enregistrer'),
             ),
           ],
         ),
       ),
     );
   }
+}
+
+class _PlatformTile extends StatelessWidget {
+  const _PlatformTile({required this.name, required this.account, required this.selected, required this.onTap});
+  final String name;
+  final String account;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    label: name,
+    excludeSemantics: true,
+    onTap: onTap,
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        width: 104,
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: selected ? Brand.primary : const Color(0xFFE2E6EB), width: selected ? 2 : 1),
+        ),
+        child: Column(
+          children: [
+            AccountAvatar(account: account, size: 36),
+            const SizedBox(height: 6),
+            Text(
+              name,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

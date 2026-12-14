@@ -15,7 +15,9 @@ export async function login(page, phone, pin = PIN) {
   await fill(page, 'Code PIN', pin);
 }
 export async function fill(page, name, text) {
-  await page.getByRole('textbox', { name, exact: true }).click();
+  const exact = page.getByRole('textbox', { name, exact: true });
+  // A field showing a hint ("0") can carry it in its accessible name.
+  await (await exact.count() ? exact : page.getByRole('textbox', { name: new RegExp('^' + name) }).first()).click();
   await page.waitForTimeout(300);
   await page.keyboard.press('Control+A');
   await page.keyboard.type(text, { delay: 40 });

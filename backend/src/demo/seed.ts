@@ -18,6 +18,12 @@ import { pinWeakness } from '../auth/password.js';
 import { estimateCommission } from '../domain/commission.js';
 import { LedgerStore } from '../store/ledger-store.js';
 import type { Kiosk, User } from '../store/ledger-store.js';
+import { AbmSimulator, fillCassettes } from '../abm/abm-simulator.js';
+import { sealKey } from '../abm/abm-signature.js';
+import { AbmService } from '../abm/abm.service.js';
+import { AbmStore } from '../abm/abm-store.js';
+import { balanceOf } from '../domain/ledger.js';
+import { machineAccount } from '../domain/types.js';
 
 /** Everyone in the demo signs in with this PIN (6 digits, passes the PIN rules). */
 export const DEMO_PIN = '582417';
@@ -31,6 +37,22 @@ export const DEMO_ABM = {
 };
 /** Points of sale that host an ABM in the demo (index in DEMO_POINTS). */
 const ABM_POINTS = [0, 1, 3];
+
+/**
+ * Demo machines, one per ABM point. DEMO ONLY: their keys are derived from the
+ * serial so tools/abm-sim can sign requests; real keys are random and shown once.
+ */
+export const DEMO_MACHINES = [
+  { point: 0, serial: 'GAB-PLA-0001', model: 'NCR SelfServ 6622' },
+  {
+    point: 1,
+    serial: 'GAB-ADJ-0001',
+    model: 'Diebold Nixdorf DN 200',
+    fault: 'Bourrage cassette 2',
+  },
+  { point: 3, serial: 'GAB-COC-0001', model: 'Hyosung MX8800' },
+];
+export const demoMachineKey = (serial: string) => `demo-key-${serial}`;
 const WALLETS = DEFAULT_PLATFORMS.map((p) => p.code);
 
 export const DEMO_POINTS = [
@@ -107,12 +129,20 @@ export class DemoSeeder implements OnApplicationBootstrap {
 
   constructor(
     private readonly store: LedgerStore,
+    private readonly abmStore: AbmStore,
+    private readonly abm: AbmService,
+    private readonly simulator: AbmSimulator,
     @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
 
   async onApplicationBootstrap() {
     if (process.env.DEMO_SEED === 'true') {
-      await this.seedDemo();
+      const { company } = await this.seedDemo();
+      if (process.env.ABM_SIMULATOR !== 'false')
+        this.simulator.start(
+          company.id,
+          Number(process.env.ABM_SIM_SECONDS ?? 20) * 1000,
+        );
       return;
     }
     const {
@@ -240,7 +270,9 @@ export class DemoSeeder implements OnApplicationBootstrap {
           {
             ...op,
             kioskId: k.id,
-            kycRequired: op.amount >= this.config.kyc.idRequiredFromXof,
+            kycRequired:
+              this.config.kyc.appliesTo.includes(op.type) &&
+              op.amount >= this.config.kyc.idRequiredFromXof,
             commissionEstimate: estimateCommission(
               this.config.commissions,
               op.operator,
@@ -326,6 +358,44 @@ export class DemoSeeder implements OnApplicationBootstrap {
         }
       }
     }
+    // Connect the machines: the first heartbeat reports what is in the cassettes
+    // and sets the counter baseline (withdrawals already recorded are not re-posted).
+    for (const m of DEMO_MACHINES) {
+      const k = kiosks[m.point];
+      const [from, to] = [`${day}T00:00:00.000Z`, now.toISOString()];
+      const dispensed = (await this.store.listOperations(k.id, from, to))
+        .filter((o) => o.type === 'ABM_DISPENSED')
+        .reduce((sum, o) => sum + o.amount, 0);
+      const cash = balanceOf(
+        await this.store.balances(k.id),
+        machineAccount(DEMO_ABM.code),
+      );
+      const device = await this.abmStore.create({
+        companyId: company.id,
+        kioskId: k.id,
+        platformCode: DEMO_ABM.code,
+        serial: m.serial,
+        model: m.model,
+        sealedKey: sealKey(demoMachineKey(m.serial)),
+        enabled: true,
+        createdAt: now.toISOString(),
+        lastSeenAt: null,
+        report: null,
+        lastCounter: null,
+      });
+      await this.abm.heartbeat(
+        device,
+        {
+          state: m.fault ? 'FAULT' : 'IN_SERVICE',
+          cassettes: fillCassettes(cash),
+          dispensedCounter: dispensed,
+          faults: m.fault ? [m.fault] : [],
+          doorOpen: false,
+        },
+        new Date(), // connected now, whatever day the activity was seeded for
+      );
+    }
+
     this.log.log(
       `Demo company seeded: ${kiosks.length} points of sale, PIN ${DEMO_PIN} for every user`,
     );

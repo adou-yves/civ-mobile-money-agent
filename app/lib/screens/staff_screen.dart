@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../models.dart';
 import '../session.dart';
+import '../ui.dart';
 import 'change_pin_screen.dart';
 
 /// Head office: staff accounts, assignment to a point, access on/off, PIN reset.
@@ -53,6 +54,7 @@ class _StaffScreenState extends State<StaffScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
+      backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
           final ok = await showDialog<bool>(
@@ -69,41 +71,56 @@ class _StaffScreenState extends State<StaffScreen> {
         builder: (context, snap) {
           if (snap.hasError) return Center(child: Text('${snap.error}'));
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          final staff = snap.data!;
           return ListView(
-            padding: const EdgeInsets.only(bottom: 88),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
             children: [
-              for (final u in snap.data!)
-                ListTile(
-                  leading: CircleAvatar(child: Text((u['name'] as String).characters.first)),
-                  title: Text('${u['name']} · ${roleLabel(u['role'] as String)}'),
-                  subtitle: Wrap(
-                    spacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text('${u['phone']} · ${_scope(u)}'),
-                      if (u['active'] != true) const _Tag('Accès coupé', Colors.grey),
-                      if (_locked(u)) _Tag('Bloqué', theme.colorScheme.error),
-                      if (u['mustChangePin'] == true) const _Tag('PIN provisoire', Colors.orange),
-                    ],
-                  ),
-                  trailing: u['id'] == widget.session.user?['id']
-                      ? null
-                      : PopupMenuButton<String>(
-                          tooltip: 'Actions',
-                          onSelected: (v) async {
-                            if (v == 'pin') return _resetPin(u);
-                            await widget.session.api.updateUser(u['id'] as String, {'active': v == 'on'});
-                            _reload();
-                          },
-                          itemBuilder: (_) => [
-                            const PopupMenuItem(value: 'pin', child: Text('Nouveau PIN provisoire / débloquer')),
-                            if (u['active'] == true)
-                              const PopupMenuItem(value: 'off', child: Text('Couper l’accès'))
-                            else
-                              const PopupMenuItem(value: 'on', child: Text('Rétablir l’accès')),
+              Constrained(
+                child: Section(
+                  title: '${staff.length} personnes',
+                  children: [
+                    for (final u in staff)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: CircleAvatar(
+                          backgroundColor: const Color(0xFFE7F0F3),
+                          child: Text(
+                            (u['name'] as String).characters.first,
+                            style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        title: Text('${u['name']} · ${roleLabel(u['role'] as String)}'),
+                        subtitle: Wrap(
+                          spacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text('${u['phone']} · ${_scope(u)}'),
+                            if (u['active'] != true) const _Tag('Accès coupé', Colors.grey),
+                            if (_locked(u)) _Tag('Bloqué', theme.colorScheme.error),
+                            if (u['mustChangePin'] == true) const _Tag('PIN provisoire', Colors.orange),
                           ],
                         ),
+                        trailing: u['id'] == widget.session.user?['id']
+                            ? null
+                            : PopupMenuButton<String>(
+                                tooltip: 'Actions',
+                                onSelected: (v) async {
+                                  if (v == 'pin') return _resetPin(u);
+                                  await widget.session.api.updateUser(u['id'] as String, {'active': v == 'on'});
+                                  _reload();
+                                },
+                                itemBuilder: (_) => [
+                                  const PopupMenuItem(value: 'pin', child: Text('Nouveau PIN provisoire / débloquer')),
+                                  if (u['active'] == true)
+                                    const PopupMenuItem(value: 'off', child: Text('Couper l’accès'))
+                                  else
+                                    const PopupMenuItem(value: 'on', child: Text('Rétablir l’accès')),
+                                ],
+                              ),
+                      ),
+                  ],
                 ),
+              ),
             ],
           );
         },

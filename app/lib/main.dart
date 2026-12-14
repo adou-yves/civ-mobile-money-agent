@@ -8,6 +8,7 @@ import 'screens/kiosk_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/manager_shell.dart';
 import 'session.dart';
+import 'ui.dart';
 
 // Build-time setting:  flutter run --dart-define=API_URL=https://api.example.ci
 const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://localhost:3000');
@@ -32,14 +33,9 @@ class KiosqueApp extends StatelessWidget {
       // Any touch keeps the session alive; 30 minutes without one signs out.
       onPointerDown: (_) => session.touch(),
       child: MaterialApp(
-        title: 'Kiosque Mobile Money',
+        title: 'Kiosque Express',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          colorSchemeSeed: const Color(0xFF0B6E4F),
-          useMaterial3: true,
-          visualDensity: VisualDensity.comfortable,
-          inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
-        ),
+        theme: appTheme(),
         home: ListenableBuilder(
           listenable: session,
           builder: (context, _) {

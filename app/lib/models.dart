@@ -30,7 +30,7 @@ class Platform {
 
   /// Operation types an agent can record on this platform.
   List<OperationType> get agentTypes => isAbm
-      ? [OperationType.abmDispensed, OperationType.abmLoad, OperationType.abmUnload, OperationType.commissionReceived]
+      ? [OperationType.abmLoad, OperationType.abmUnload, OperationType.abmDispensed, OperationType.commissionReceived]
       : [OperationType.cashIn, OperationType.cashOut, OperationType.floatPurchase, OperationType.commissionReceived];
 
   String get colorHex => '#${(color & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
@@ -52,7 +52,7 @@ enum OperationType {
   commissionReceived('COMMISSION_RECEIVED', 'Commission reçue'),
   abmLoad('ABM_LOAD', 'Chargement du GAB'),
   abmUnload('ABM_UNLOAD', 'Déchargement du GAB'),
-  abmDispensed('ABM_DISPENSED', 'Retraits distribués par le GAB');
+  abmDispensed('ABM_DISPENSED', 'Retraits GAB');
 
   const OperationType(this.code, this.label);
   final String code;
@@ -159,3 +159,40 @@ String operationLabel(String code) =>
 
 /// Formats a whole-franc amount, e.g. "25 000 F CFA".
 String formatXof(int amount) => '${_xof.format(amount)} F CFA';
+
+/// Machine health as computed by the server, in the agent's words, with its colour.
+(String, int) abmHealthLabel(String health) => switch (health) {
+  'OK' => ('En service', 0xFF12B886),
+  'LOW_CASH' => ('Cash bas', 0xFFF08C00),
+  'OUT_OF_SERVICE' => ('Hors service', 0xFF6B7785),
+  'FAULT' => ('En panne', 0xFFE03131),
+  'OFFLINE' => ('Hors ligne', 0xFFE03131),
+  _ => ('Non connecté', 0xFF6B7785),
+};
+
+/// A line of a machine's timeline.
+String abmEventLabel(String kind) {
+  if (kind.startsWith('FAULT_CLEARED:')) return 'Panne résolue : ${kind.substring(14)}';
+  if (kind.startsWith('FAULT:')) return 'Panne : ${kind.substring(6)}';
+  return switch (kind) {
+    'CONNECTED' => 'GAB connecté',
+    'DISPENSED' => 'Retraits clients',
+    'COUNTER_RESET' => 'Compteur remis à zéro (rechargement)',
+    'STATE_IN_SERVICE' => 'Remis en service',
+    'STATE_OUT_OF_SERVICE' => 'Mis hors service',
+    'STATE_FAULT' => 'Passé en panne',
+    'DOOR_OPENED' => 'Coffre ouvert',
+    'DOOR_CLOSED' => 'Coffre fermé',
+    _ when kind.startsWith('COMMAND_DONE_') => 'Commande exécutée : ${abmCommandLabel(kind.substring(13))}',
+    _ when kind.startsWith('COMMAND_FAILED_') => 'Commande refusée : ${abmCommandLabel(kind.substring(15))}',
+    _ when kind.startsWith('COMMAND_') => 'Commande envoyée : ${abmCommandLabel(kind.substring(8))}',
+    _ => kind,
+  };
+}
+
+String abmCommandLabel(String type) => switch (type) {
+  'OUT_OF_SERVICE' => 'mettre hors service',
+  'IN_SERVICE' => 'remettre en service',
+  'SEND_STATUS' => "demander l'état",
+  _ => type,
+};

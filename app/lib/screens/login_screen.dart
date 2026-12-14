@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../session.dart';
+import '../ui.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.session});
@@ -44,11 +45,29 @@ class _LoginScreenState extends State<LoginScreen> {
             shrinkWrap: true,
             padding: const EdgeInsets.all(24),
             children: [
-              Icon(Icons.storefront, size: 56, color: theme.colorScheme.primary),
-              const SizedBox(height: 12),
-              Text('Kiosque Mobile Money', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
+              Center(
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(22),
+                    gradient: const LinearGradient(colors: [Brand.primary, Brand.primaryLight]),
+                  ),
+                  child: const Icon(Icons.account_balance_wallet_outlined, size: 36, color: Colors.white),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Kiosque Express',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 4),
-              Text('Mobile money · GAB / ABM', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+              const Text(
+                'Mobile money · GAB',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Brand.muted),
+              ),
               if (widget.session.notice != null) ...[
                 const SizedBox(height: 16),
                 Card(
@@ -74,10 +93,18 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               if (_error != null) Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
               const SizedBox(height: 16),
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                onPressed: _busy ? null : _submit,
-                child: const Text('Se connecter'),
+              FilledButton(onPressed: _busy ? null : _submit, child: const Text('Se connecter')),
+              const SizedBox(height: 24),
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.lock_outline, size: 14, color: Brand.muted),
+                  SizedBox(width: 6),
+                  Text(
+                    'Connexion chiffrée · session fermée après 30 min',
+                    style: TextStyle(color: Brand.muted, fontSize: 12),
+                  ),
+                ],
               ),
             ],
           ),

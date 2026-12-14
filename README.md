@@ -7,9 +7,11 @@ Two levels only:
 | Role | Sees | Can |
 | --- | --- | --- |
 | Siège (head office, `ADMIN`) | All points | Everything: open, edit and close points; add or switch off platforms (incl. ABM); staff and PINs; transfers; capital; security journal |
-| Agent | Their own open point | Record operations, see today's activity, end-of-day close, change own PIN |
+| Agent | Their own open point | Record operations, see today's activity and their ABM's live status, end-of-day close, change own PIN |
 
-![Head office dashboard](docs/screenshots/10-dashboard.png)
+| Agent | Head office | ABMs |
+| --- | --- | --- |
+| ![Agent home](docs/screenshots/02-agent-home.png) | ![Head office home](docs/screenshots/20-dashboard.png) | ![ABM status](docs/screenshots/27-abm-list.png) |
 
 The app **records** operations; it does not execute them. Cash-in and cash-out still happen on each operator's own agent app or USSD. This keeps the product outside BCEAO payment-service licensing for the MVP. See [docs/PLAN.md](docs/PLAN.md) for the product plan and regulatory notes, and [docs/screenshots](docs/screenshots) for every screen.
 
@@ -74,7 +76,45 @@ Tests: `npm test && npm run test:e2e` in `backend/`, `flutter test` in `app/`.
 | POST | `/v1/kiosks/:id/sync` | Upload the device's offline queue |
 | POST | `/v1/kiosks/:id/reconciliation` | End-of-day comparison; `post: true` books the variances |
 | GET | `/v1/kiosks/:id/reports/daily?day=YYYY-MM-DD` | Totals and commission estimate per operator |
+| GET | `/v1/abm/devices` | Connected ABMs: health, cash in cassettes vs ledger, faults, withdrawals today |
+| GET | `/v1/abm/devices/:id` | One machine with its timeline and recent commands |
+| POST | `/v1/abm/devices` | Connect a machine to a point (admin); returns its key once |
+| PATCH | `/v1/abm/devices/:id` | Enable / disable a machine (admin) |
+| POST | `/v1/abm/devices/:id/rotate-key` | Issue a new machine key (admin) |
+| POST | `/v1/abm/devices/:id/commands` | `OUT_OF_SERVICE`, `IN_SERVICE`, `SEND_STATUS` (admin) |
+| POST | `/v1/abm/gateway/heartbeat` | Called by the machine's gateway (signed, see below) |
+| POST | `/v1/abm/gateway/commands/:id/ack` | The machine reports a command done or failed |
 | GET | `/health` | Liveness |
+
+## ABM link
+
+Each ABM talks to the API through a small gateway (an agent installed on the machine or on the
+operator's monitoring server). Every minute it sends a **heartbeat** with its state
+(`IN_SERVICE`, `OUT_OF_SERVICE`, `FAULT`), its cassettes (denomination and notes left), its
+cumulative **dispensed counter**, open faults and whether the safe door is open. The API:
+
+- posts the new withdrawals to the ledger by itself (`ABM_DISPENSED`, recorded by `GAB (automatique)`),
+  so agents no longer type counter readings for a connected machine (the manual entry is refused);
+- compares the cash reported in the cassettes with the ledger's `MACHINE_<ABM>` and shows any gap;
+- shows a health per machine: not connected, offline (silent > `ABM_OFFLINE_SECONDS`), fault,
+  out of service, low cash, OK;
+- hands over head office's commands (out of service, back in service, send status) in the reply,
+  and records the machine's answer and every change in a timeline and the audit journal.
+
+**Security.** A machine has its own key, issued once at registration and stored encrypted.
+Every request carries `X-ABM-Serial`, `X-ABM-Timestamp` and
+`X-ABM-Signature = hex HMAC-SHA256(key, timestamp + "." + body)`. A timestamp more than two
+minutes off, a replayed signature, a disabled machine or a wrong key is refused (401).
+
+**Demo.** With `DEMO_SEED=true` three machines are connected (Plateau OK, Adjamé in fault,
+Cocody low on cash) and simulated inside the API. To drive one over HTTP like real hardware,
+start the API with `ABM_SIMULATOR=false` and run
+`node tools/abm-sim/sim.mjs GAB-PLA-0001 demo-key-GAB-PLA-0001`.
+
+**Connecting real machines.** The protocol above is the platform's side. On the machine side, the
+gateway reads the ATM's own data (XFS / NDC host messages, or the vendor's monitoring software
+such as the bank's or switch's ATM monitoring) and translates it. Which source to use depends on
+the machine vendor and the bank's switch agreement: to be confirmed before a pilot.
 
 ## How the ledger works
 
@@ -107,6 +147,6 @@ The values in `backend/.env.example` are **placeholders**:
 
 - PostgreSQL implementation of `LedgerStore` (schema in `backend/db/migrations/001_init.sql`)
 - SMS one-time code on first sign-in per device (second factor), device binding
-- Import of the ABM journal or switch data instead of manual counter readings
+- The gateway on real ABM hardware (vendor and bank switch to confirm); a simulator stands in for it
 - Hosting, backups and monitoring; **do not put real customer data in this build**
 - SMS receipt parsing, bill payments and airtime via an aggregator (phase 2)

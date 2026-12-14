@@ -4,7 +4,14 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
-import { DEMO_PIN, DEMO_USERS, DemoSeeder } from './../src/demo/seed.js';
+import {
+  DEMO_MACHINES,
+  DEMO_PIN,
+  DEMO_USERS,
+  DemoSeeder,
+  demoMachineKey,
+} from './../src/demo/seed.js';
+import { signRequest } from './../src/abm/abm-signature.js';
 import { configureApp } from './../src/setup.js';
 
 const DAY = '2026-12-14';
@@ -25,7 +32,7 @@ describe('Kiosk network API (e2e)', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication({ rawBody: true });
     configureApp(app);
     await app.init();
     server = app.getHttpServer();
@@ -251,20 +258,18 @@ describe('Kiosk network API (e2e)', () => {
           occurredAt: `${DAY}T13:00:00Z`,
         });
 
-    await op('ABM_DISPENSED', 200_000).expect(201);
+    // The machine is connected: its withdrawals arrive by themselves, nobody types them.
+    await op('ABM_DISPENSED', 200_000).expect(422);
     await op('ABM_LOAD', 100_000).expect(201);
     await op('ABM_UNLOAD', 50_000).expect(201);
     // ABM operations do not apply to a wallet, and wallet operations do not apply to an ABM.
     await op('ABM_LOAD', 1_000, 'ORANGE').expect(422);
     await op('CASH_IN', 1_000, 'ABM').expect(422);
-    // The machine cannot dispense more than it holds.
-    await op('ABM_DISPENSED', 90_000_000).expect(422);
+    // Nobody can take out more than the machine holds.
+    await op('ABM_UNLOAD', 90_000_000).expect(422);
 
     const after = await sum();
-    expect(after.MACHINE_ABM).toBe(
-      before.MACHINE_ABM - 200_000 + 100_000 - 50_000,
-    );
-    expect(after.FLOAT_ABM).toBe(before.FLOAT_ABM + 200_000);
+    expect(after.MACHINE_ABM).toBe(before.MACHINE_ABM + 100_000 - 50_000);
     expect(after.CASH).toBe(before.CASH - 100_000 + 50_000);
 
     // Head office switches the platform off: agents stop seeing and using it.
@@ -287,6 +292,184 @@ describe('Kiosk network API (e2e)', () => {
       .set('authorization', admin.auth)
       .send({ code: 'DJAMO', name: 'Djamo', color: '#111111' })
       .expect(201);
+  });
+
+  it('connects the ABMs: signed heartbeats, automatic withdrawals, status and commands', async () => {
+    const admin = await login(DEMO_USERS.admin.phone);
+    const agent = await login(DEMO_USERS.agents[0]);
+    const plateau = DEMO_MACHINES[0].serial;
+    const send = (
+      path: string,
+      body: object,
+      serial = plateau,
+      key = demoMachineKey(serial),
+      at = new Date().toISOString(),
+    ) => {
+      const raw = JSON.stringify(body);
+      return request(server)
+        .post(`/v1/abm/gateway/${path}`)
+        .set('content-type', 'application/json')
+        .set('x-abm-serial', serial)
+        .set('x-abm-timestamp', at)
+        .set('x-abm-signature', signRequest(key, at, raw))
+        .send(raw);
+    };
+
+    const list = await request(server)
+      .get('/v1/abm/devices')
+      .set('authorization', admin.auth)
+      .expect(200);
+    expect(list.body).toHaveLength(3);
+    const health = Object.fromEntries(
+      list.body.map((d: { serial: string; health: string }) => [
+        d.serial,
+        d.health,
+      ]),
+    );
+    expect(health).toEqual({
+      'GAB-PLA-0001': 'OK',
+      'GAB-ADJ-0001': 'FAULT',
+      'GAB-COC-0001': 'LOW_CASH',
+    });
+    const pla = list.body.find((d: { serial: string }) => d.serial === plateau);
+    expect(pla.cashGap).toBe(0);
+    // An agent sees their own machine only, and cannot command it.
+    const mine = await request(server)
+      .get('/v1/abm/devices')
+      .set('authorization', agent.auth)
+      .expect(200);
+    expect(mine.body.map((d: { serial: string }) => d.serial)).toEqual([
+      plateau,
+    ]);
+    await request(server)
+      .post(`/v1/abm/devices/${pla.id}/commands`)
+      .set('authorization', agent.auth)
+      .send({ type: 'OUT_OF_SERVICE' })
+      .expect(403);
+
+    // The machine pays out 150 000 F: the ledger follows by itself.
+    const report = {
+      state: 'IN_SERVICE',
+      cassettes: [
+        {
+          position: 1,
+          denomination: 10_000,
+          count: pla.cassettes[0].count - 10,
+        },
+        {
+          position: 2,
+          denomination: 5_000,
+          count: pla.cassettes[1].count - 10,
+        },
+      ],
+      dispensedCounter: 0,
+      faults: [],
+      doorOpen: false,
+    };
+    const before = (
+      await request(server)
+        .get(`/v1/abm/devices/${pla.id}`)
+        .set('authorization', admin.auth)
+    ).body;
+    report.dispensedCounter = before.dispensedCounter + 150_000;
+    await send('heartbeat', report).expect(200);
+    const after = (
+      await request(server)
+        .get(`/v1/abm/devices/${pla.id}`)
+        .set('authorization', admin.auth)
+        .expect(200)
+    ).body;
+    expect(after.dispensedToday).toBe(before.dispensedToday + 150_000);
+    expect(after.cashLedger).toBe(pla.cashLedger - 150_000);
+    expect(after.cashGap).toBe(0);
+    expect(after.owedByBank).toBe(pla.owedByBank + 150_000);
+    expect(
+      after.events.some((e: { kind: string }) => e.kind === 'DISPENSED'),
+    ).toBe(true);
+
+    // Wrong key, old timestamp, replayed request, unknown machine: all refused.
+    await send('heartbeat', report, plateau, 'not-the-key').expect(401);
+    await send(
+      'heartbeat',
+      report,
+      plateau,
+      undefined,
+      new Date(Date.now() - 10 * 60_000).toISOString(),
+    ).expect(401);
+    const at = new Date().toISOString();
+    await send('heartbeat', report, plateau, undefined, at).expect(200);
+    await send('heartbeat', report, plateau, undefined, at).expect(401);
+    await send('heartbeat', report, 'GAB-XXX-9999').expect(401);
+    await send('heartbeat', { state: 'SLEEPING' }).expect(400);
+
+    // Head office takes the machine out of service; the machine picks it up and answers.
+    const cmd = await request(server)
+      .post(`/v1/abm/devices/${pla.id}/commands`)
+      .set('authorization', admin.auth)
+      .send({ type: 'OUT_OF_SERVICE' })
+      .expect(201);
+    const hb = await send('heartbeat', report).expect(200);
+    expect(hb.body.commands).toEqual([
+      { id: cmd.body.id, type: 'OUT_OF_SERVICE' },
+    ]);
+    await send(`commands/${cmd.body.id}/ack`, { ok: true }).expect(200);
+    await send('heartbeat', { ...report, state: 'OUT_OF_SERVICE' }).expect(200);
+    const off = (
+      await request(server)
+        .get(`/v1/abm/devices/${pla.id}`)
+        .set('authorization', admin.auth)
+    ).body;
+    expect(off.health).toBe('OUT_OF_SERVICE');
+    expect(off.commands[0].status).toBe('DONE');
+
+    // A new machine: its key is shown once and works; a disabled machine is refused.
+    const points = await request(server)
+      .get('/v1/kiosks')
+      .set('authorization', admin.auth);
+    const yop = points.body.find(
+      (k: { code: string }) => k.code === 'ABJ-YOP-01',
+    );
+    const reg = await request(server)
+      .post('/v1/abm/devices')
+      .set('authorization', admin.auth)
+      .send({
+        kioskId: yop.id,
+        platformCode: 'ABM',
+        serial: 'GAB-YOP-0001',
+        model: 'NCR SelfServ 6622',
+      })
+      .expect(201);
+    expect(reg.body.device.health).toBe('NOT_CONNECTED');
+    await request(server)
+      .post('/v1/abm/devices')
+      .set('authorization', admin.auth)
+      .send({
+        kioskId: yop.id,
+        platformCode: 'ORANGE',
+        serial: 'GAB-YOP-0002',
+        model: 'X',
+      })
+      .expect(422);
+    const first = { ...report, cassettes: [], dispensedCounter: 0 };
+    await send('heartbeat', first, 'GAB-YOP-0001', reg.body.key).expect(200);
+    await request(server)
+      .patch(`/v1/abm/devices/${reg.body.device.id}`)
+      .set('authorization', admin.auth)
+      .send({ enabled: false })
+      .expect(200);
+    await send('heartbeat', first, 'GAB-YOP-0001', reg.body.key).expect(401);
+    const journal = await request(server)
+      .get(`/v1/audit?day=${new Date().toISOString().slice(0, 10)}`)
+      .set('authorization', admin.auth)
+      .expect(200);
+    const actions = journal.body.map((e: { action: string }) => e.action);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'ABM_REGISTERED',
+        'ABM_DISABLED',
+        'ABM_COMMAND_OUT_OF_SERVICE',
+      ]),
+    );
   });
 
   it('runs a counter day for an agent: serve, retry offline, refuse, reconcile', async () => {

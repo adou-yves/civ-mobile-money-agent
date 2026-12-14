@@ -1,6 +1,7 @@
 import 'package:civmm_agent/api.dart';
 import 'package:civmm_agent/models.dart';
 import 'package:civmm_agent/offline_queue.dart';
+import 'package:civmm_agent/ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -75,7 +76,7 @@ void main() {
     expect(abm.isAbm, isTrue);
     expect(abm.accounts, ['MACHINE_ABM', 'FLOAT_ABM']);
     expect(abm.colorHex, '#6A1B9A');
-    expect(abm.agentTypes.first, OperationType.abmDispensed);
+    expect(abm.agentTypes.first, OperationType.abmLoad);
     expect(accountLabel('MACHINE_ABM'), 'Cash dans le GAB');
     expect(accountLabel('FLOAT_ABM'), 'Dû par la banque');
     expect(accountLabel('FLOAT_ORANGE'), 'Orange Money');
@@ -84,5 +85,20 @@ void main() {
 
   test('formats francs without decimals', () {
     expect(formatXof(25000).replaceAll(RegExp(r'\s'), ' '), '25 000 F CFA');
+  });
+
+  test('amounts are typed with thousands separators and read back', () {
+    final v = ThousandsFormatter().formatEditUpdate(TextEditingValue.empty, const TextEditingValue(text: '1500000'));
+    expect(v.text, '1 500 000');
+    expect(parseAmount(v.text), 1500000);
+    expect(parseAmount(''), 0);
+  });
+
+  test('ABM health and timeline read in plain French', () {
+    expect(abmHealthLabel('FAULT').$1, 'En panne');
+    expect(abmHealthLabel('LOW_CASH').$1, 'Cash bas');
+    expect(abmHealthLabel('NOT_CONNECTED').$1, 'Non connecté');
+    expect(abmEventLabel('FAULT:Bourrage cassette 2'), 'Panne : Bourrage cassette 2');
+    expect(abmEventLabel('COMMAND_DONE_OUT_OF_SERVICE'), 'Commande exécutée : mettre hors service');
   });
 }

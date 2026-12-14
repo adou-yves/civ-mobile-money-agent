@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../models.dart';
 import '../session.dart';
+import '../ui.dart';
 import 'kiosk_screen.dart';
 
 /// Every point of sale with its cash, floats and alerts. Tap to open it;
@@ -36,6 +37,7 @@ class _PointsScreenState extends State<PointsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.transparent,
       floatingActionButton: widget.session.isAdmin
           ? FloatingActionButton.extended(
               onPressed: _addPoint,
@@ -51,31 +53,39 @@ class _PointsScreenState extends State<PointsScreen> {
           final points = (snap.data!['points'] as List).cast<Map<String, dynamic>>();
           final closed = (snap.data!['closedPoints'] as List? ?? []).cast<Map<String, dynamic>>();
           return ListView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
             children: [
               for (final p in points)
-                _PointCard(
-                  point: p,
-                  onOpen: () => _open(p),
-                  onEdit: widget.session.isAdmin ? () => _addPoint((p['kiosk'] as Map).cast()) : null,
-                ),
-              if (closed.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('Points fermés', style: Theme.of(context).textTheme.titleMedium),
-                for (final k in closed)
-                  Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.store_mall_directory_outlined),
-                      title: Text('${k['code']} · ${k['name']}'),
-                      subtitle: Text('${k['commune']}, ${k['region']} · fermé'),
-                      trailing: IconButton(
-                        tooltip: 'Modifier',
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: () => _addPoint(k),
-                      ),
+                Constrained(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _PointCard(
+                      point: p,
+                      onOpen: () => _open(p),
+                      onEdit: widget.session.isAdmin ? () => _addPoint((p['kiosk'] as Map).cast()) : null,
                     ),
                   ),
-              ],
+                ),
+              if (closed.isNotEmpty)
+                Constrained(
+                  child: Section(
+                    title: 'Points fermés',
+                    children: [
+                      for (final k in closed)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.store_mall_directory_outlined, color: Brand.muted),
+                          title: Text('${k['code']} · ${k['name']}'),
+                          subtitle: Text('${k['commune']}, ${k['region']} · fermé'),
+                          trailing: IconButton(
+                            tooltip: 'Modifier',
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => _addPoint(k),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
             ],
           );
         },
@@ -107,55 +117,65 @@ class _PointCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = point['kiosk'] as Map;
-    final b = (point['balances'] as Map).cast<String, dynamic>();
+    final b = (point['balances'] as Map).cast<String, int>();
     final alerts = (point['alerts'] as List).cast<Map>();
-    final low = alerts.map((a) => a['account']).toSet();
     final day = point['day'] as Map;
-    final theme = Theme.of(context);
+    final total = b.values.fold(0, (a, v) => a + v);
+    final commune = k['commune'] as String;
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onOpen,
         child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${k['code']} · ${k['name']}',
-                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  if (alerts.isNotEmpty)
-                    Chip(
-                      avatar: Icon(Icons.warning_amber, size: 16, color: theme.colorScheme.error),
-                      label: Text('${alerts.length} alerte${alerts.length > 1 ? 's' : ''}'),
-                    ),
-                  if (onEdit != null)
-                    IconButton(tooltip: 'Modifier le point', icon: const Icon(Icons.edit_outlined), onPressed: onEdit),
-                ],
+              CircleAvatar(
+                radius: 22,
+                backgroundColor: const Color(0xFFE7F0F3),
+                child: Text(
+                  commune.substring(0, commune.length < 2 ? commune.length : 2).toUpperCase(),
+                  style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w700),
+                ),
               ),
-              Text(
-                '${k['commune']}, ${k['region']} · ${day['operations']} opérations aujourd\'hui',
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final acc in b.keys)
-                    if (acc == 'CASH' || (b[acc] as int) != 0 || low.contains(acc))
-                      Chip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: CircleAvatar(backgroundColor: Color(accountColor(acc)), radius: 5),
-                        backgroundColor: low.contains(acc) ? theme.colorScheme.errorContainer : null,
-                        label: Text('${accountLabel(acc)} ${formatXof(b[acc] as int)}'),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${k['name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+                    Text(
+                      '${k['code']} · $commune · ${day['operations']} opérations',
+                      style: const TextStyle(color: Brand.muted, fontSize: 12.5),
+                    ),
+                    if (alerts.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final a in alerts) Pill('${accountLabel(a['account'] as String)} bas', Brand.warning),
+                          ],
+                        ),
                       ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(formatXof(total), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(
+                    'Espèces ${formatXof(b['CASH'] ?? 0)}',
+                    style: const TextStyle(color: Brand.muted, fontSize: 12),
+                  ),
                 ],
               ),
+              if (onEdit != null)
+                IconButton(tooltip: 'Modifier le point', icon: const Icon(Icons.edit_outlined), onPressed: onEdit)
+              else
+                const SizedBox(width: 12),
             ],
           ),
         ),

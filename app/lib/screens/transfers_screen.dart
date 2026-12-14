@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models.dart';
 import '../session.dart';
+import '../ui.dart';
 
 /// Rebalancing: move cash or an operator's float from one point to another.
 class TransfersScreen extends StatefulWidget {
@@ -31,6 +32,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _new,
         icon: const Icon(Icons.swap_horiz),
@@ -54,16 +56,28 @@ class _TransfersScreenState extends State<TransfersScreen> {
             );
           }
           return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
             children: [
-              for (final t in list.reversed)
-                ListTile(
-                  leading: const Icon(Icons.swap_horiz),
-                  title: Text('${_code(t['fromKioskId'] as String)} → ${_code(t['toKioskId'] as String)}'),
-                  subtitle: Text(
-                    '${accountLabel(t['account'] as String)} · ${DateFormat.Hm('fr').format(DateTime.parse(t['createdAt'] as String))}${t['note'] != null ? ' · ${t['note']}' : ''}',
-                  ),
-                  trailing: Text(formatXof(t['amount'] as int)),
+              Constrained(
+                child: Section(
+                  title: "Transferts d'aujourd'hui",
+                  children: [
+                    for (final t in list.reversed)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: AccountAvatar(account: t['account'] as String),
+                        title: Text('${_code(t['fromKioskId'] as String)} → ${_code(t['toKioskId'] as String)}'),
+                        subtitle: Text(
+                          '${accountLabel(t['account'] as String)} · ${DateFormat.Hm('fr').format(DateTime.parse(t['createdAt'] as String).toLocal())}${t['note'] != null ? ' · ${t['note']}' : ''}',
+                        ),
+                        trailing: Text(
+                          formatXof(t['amount'] as int),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                  ],
                 ),
+              ),
             ],
           );
         },

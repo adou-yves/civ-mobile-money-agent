@@ -3,11 +3,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models.dart';
 import '../session.dart';
+import '../ui.dart';
+import 'abm_screen.dart';
 import 'dashboard_screen.dart';
 import 'points_screen.dart';
 import 'settings_screen.dart';
 import 'staff_screen.dart';
-import 'transfers_screen.dart';
 
 /// Head office: the network of points of sale, staff, platforms and security.
 class ManagerShell extends StatefulWidget {
@@ -27,24 +28,32 @@ class _ManagerShellState extends State<ManagerShell> {
   Widget build(BuildContext context) {
     final s = widget.session;
     final tabs = <(String, IconData, Widget)>[
-      ('Tableau de bord', Icons.dashboard_outlined, DashboardScreen(key: ValueKey('d$_reload'), session: s)),
+      (
+        'Accueil',
+        Icons.home_outlined,
+        DashboardScreen(key: ValueKey('d$_reload'), session: s, onOpenTab: (i) => setState(() => _tab = i)),
+      ),
       (
         'Points de vente',
         Icons.storefront_outlined,
         PointsScreen(key: ValueKey('p$_reload'), session: s, prefs: widget.prefs),
       ),
-      ('Transferts', Icons.swap_horiz, TransfersScreen(key: ValueKey('t$_reload'), session: s)),
+      ('GAB', Icons.atm, AbmListScreen(key: ValueKey('a$_reload'), session: s)),
       ('Équipe', Icons.group_outlined, StaffScreen(key: ValueKey('s$_reload'), session: s)),
       ('Réglages', Icons.settings_outlined, SettingsScreen(key: ValueKey('r$_reload'), session: s)),
     ];
     final tab = _tab.clamp(0, tabs.length - 1);
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 64,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(s.company?['name'] as String? ?? ''),
-            Text('${s.userName} · ${roleLabel(s.role)}', style: Theme.of(context).textTheme.bodySmall),
+            Text(tab == 0 ? (s.company?['name'] as String? ?? '') : tabs[tab].$1),
+            Text(
+              '${s.userName} · ${roleLabel(s.role)}',
+              style: const TextStyle(fontSize: 13, color: Brand.muted, fontWeight: FontWeight.w400),
+            ),
           ],
         ),
         actions: [
