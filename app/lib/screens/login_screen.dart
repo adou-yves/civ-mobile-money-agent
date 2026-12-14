@@ -25,11 +25,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       await widget.session.signIn(_phone.text.trim(), _pin.text.trim());
     } on ApiException catch (e) {
-      setState(
-        () => _error = e.statusCode == 401 || e.statusCode == 400
-            ? 'Numéro ou code PIN incorrect'
-            : 'Connexion impossible : ${e.message}',
-      );
+      setState(() => _error = e.statusCode == 400 ? 'Numéro ou code PIN incorrect' : e.friendly);
     } catch (_) {
       setState(() => _error = 'Serveur injoignable. Vérifiez la connexion internet.');
     } finally {
@@ -52,11 +48,13 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 12),
               Text('Kiosque Mobile Money', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
               const SizedBox(height: 4),
-              Text(
-                'Orange Money · MTN MoMo · Moov Money · Wave',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall,
-              ),
+              Text('Mobile money · GAB / ABM', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+              if (widget.session.notice != null) ...[
+                const SizedBox(height: 16),
+                Card(
+                  child: ListTile(leading: const Icon(Icons.lock_clock), title: Text(widget.session.notice!)),
+                ),
+              ],
               const SizedBox(height: 32),
               TextField(
                 key: const Key('phone'),

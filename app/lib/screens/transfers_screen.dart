@@ -138,7 +138,7 @@ class _TransferDialogState extends State<_TransferDialog> {
               initialValue: _account,
               decoration: const InputDecoration(labelText: 'Compte'),
               items: [
-                for (final a in ['CASH', for (final o in Operator.values) o.floatAccount])
+                for (final a in ['CASH', for (final p in Platforms.active) ...p.accounts])
                   DropdownMenuItem(value: a, child: Text(accountLabel(a))),
               ],
               onChanged: (v) => setState(() => _account = v!),

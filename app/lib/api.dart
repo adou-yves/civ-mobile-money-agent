@@ -9,14 +9,33 @@ class ApiException implements Exception {
   final int statusCode;
   final String body;
 
-  /// The server's message, readable by the agent.
+  /// A plain French message for the most common refusals.
+  String get friendly => switch (statusCode) {
+    401 => 'Numéro ou code PIN incorrect',
+    423 => 'Compte bloqué 15 minutes après 5 codes PIN erronés. Le siège peut le débloquer.',
+    429 => 'Trop de tentatives. Réessayez dans quelques minutes.',
+    403 => 'Action réservée au siège',
+    _ => message,
+  };
+
+  /// The server's message, in French for the refusals an agent meets every day.
   String get message {
+    String raw;
     try {
       final m = (jsonDecode(body) as Map)['message'];
-      return m is List ? m.join(', ') : '$m';
+      raw = m is List ? m.join(', ') : '$m';
     } catch (_) {
-      return body;
+      raw = body;
     }
+    const prefix = 'insufficient balance in ';
+    if (raw.startsWith(prefix)) return 'Solde insuffisant : ${accountLabel(raw.substring(prefix.length))}';
+    return switch (raw) {
+      'this point of sale is closed' => 'Ce point de vente est fermé',
+      'customer details missing' => 'Pièce d’identité du client obligatoire pour ce montant',
+      _ when raw.startsWith('PIN too weak') => 'Code PIN trop simple',
+      _ when raw.startsWith('platform ') && raw.endsWith('is not active') => 'Plateforme désactivée par le siège',
+      _ => raw,
+    };
   }
 
   @override
@@ -43,8 +62,7 @@ class Api implements SyncApi {
   final http.Client _client;
   String? token;
 
-  Uri _uri(String path, [Map<String, String>? query]) =>
-      Uri.parse('$baseUrl/v1$path').replace(queryParameters: query);
+  Uri _uri(String path, [Map<String, String>? query]) => Uri.parse('$baseUrl/v1$path').replace(queryParameters: query);
 
   Map<String, String> get _headers => {
     'content-type': 'application/json',
@@ -69,10 +87,14 @@ class Api implements SyncApi {
   Future<Map<String, dynamic>> login(String phone, String pin) async =>
       (await _post('/auth/login', {'phone': phone, 'pin': pin}) as Map).cast<String, dynamic>();
 
+  Future<void> logout() => _post('/auth/logout', {});
+
+  Future<Map<String, dynamic>> changePin(String currentPin, String newPin) async =>
+      (await _post('/auth/change-pin', {'currentPin': currentPin, 'newPin': newPin}) as Map).cast<String, dynamic>();
+
   Future<Map<String, dynamic>> me() async => (await _get('/me') as Map).cast<String, dynamic>();
 
-  Future<List<Map<String, dynamic>>> kiosks() async =>
-      (await _get('/kiosks') as List).cast<Map<String, dynamic>>();
+  Future<List<Map<String, dynamic>>> kiosks() async => (await _get('/kiosks') as List).cast<Map<String, dynamic>>();
 
   Future<Map<String, int>> balances(String kioskId) async {
     final body = await _get('/kiosks/$kioskId/summary');
@@ -91,12 +113,9 @@ class Api implements SyncApi {
     ];
   }
 
-  Future<Map<String, dynamic>> reconcile(
-    String kioskId,
-    Map<String, int> counted, {
-    bool post = false,
-  }) async => (await _post('/kiosks/$kioskId/reconciliation', {'counted': counted, 'post': post}) as Map)
-      .cast<String, dynamic>();
+  Future<Map<String, dynamic>> reconcile(String kioskId, Map<String, int> counted, {bool post = false}) async =>
+      (await _post('/kiosks/$kioskId/reconciliation', {'counted': counted, 'post': post}) as Map)
+          .cast<String, dynamic>();
 
   Future<Map<String, dynamic>> dashboard(String day) async =>
       (await _get('/network/dashboard', {'day': day}) as Map).cast<String, dynamic>();
@@ -107,12 +126,25 @@ class Api implements SyncApi {
   Future<List<Map<String, dynamic>>> transfers(String day) async =>
       (await _get('/transfers', {'day': day}) as List).cast<Map<String, dynamic>>();
 
-  Future<List<Map<String, dynamic>>> users() async =>
-      (await _get('/users') as List).cast<Map<String, dynamic>>();
+  Future<List<Map<String, dynamic>>> users() async => (await _get('/users') as List).cast<Map<String, dynamic>>();
 
   Future<void> createUser(Map<String, dynamic> body) => _post('/users', body);
 
   Future<void> updateUser(String id, Map<String, dynamic> body) => _patch('/users/$id', body);
 
+  Future<void> resetPin(String id, String pin) => _post('/users/$id/reset-pin', {'pin': pin});
+
   Future<void> createKiosk(Map<String, dynamic> body) => _post('/kiosks', body);
+
+  Future<void> updateKiosk(String id, Map<String, dynamic> body) => _patch('/kiosks/$id', body);
+
+  Future<List<Map<String, dynamic>>> platforms() async =>
+      (await _get('/platforms') as List).cast<Map<String, dynamic>>();
+
+  Future<void> createPlatform(Map<String, dynamic> body) => _post('/platforms', body);
+
+  Future<void> updatePlatform(String code, Map<String, dynamic> body) => _patch('/platforms/$code', body);
+
+  Future<List<Map<String, dynamic>>> audit(String day) async =>
+      (await _get('/audit', {'day': day}) as List).cast<Map<String, dynamic>>();
 }

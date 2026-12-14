@@ -1,43 +1,57 @@
-import { open, shot, login, fill, dump } from './lib.mjs';
-const who = process.argv[2] ?? 'admin';
+import { open, login, fill, stepper } from './lib.mjs';
 const { browser, page } = await open(1280, 860);
-const step = async (name, fn) => { try { await fn(); await page.waitForTimeout(1000); await shot(page, name); console.log('ok', name); } catch (e) { console.log('FAIL', name, e.message.split('\n')[0]); console.log(await dump(page)); } };
-if (who === 'supervisor') {
-  await login(page, '0700000002');
-  await step('20-supervisor-dashboard', async () => { await page.getByRole('button', { name: 'Se connecter' }).click(); await page.waitForTimeout(2500); });
-  await step('21-supervisor-points', async () => { await page.getByRole('tab', { name: 'Points de vente' }).click(); await page.waitForTimeout(1500); });
-} else {
-  await login(page, '0700000001');
-  await step('10-dashboard', async () => { await page.getByRole('button', { name: 'Se connecter' }).click(); await page.waitForTimeout(2500); });
-  await step('11-dashboard-tables', async () => { await page.mouse.move(640, 500); await page.mouse.wheel(0, 700); });
-  await step('12-points', async () => { await page.getByRole('tab', { name: 'Points de vente' }).click(); await page.waitForTimeout(1500); });
-  await step('13-transfer-form', async () => {
-    await page.getByRole('tab', { name: 'Transferts' }).click(); await page.waitForTimeout(1000);
-    await page.getByRole('button', { name: 'Nouveau transfert' }).click(); await page.waitForTimeout(800);
-    await page.getByRole('button', { name: /Depuis/ }).click(); await page.waitForTimeout(500);
-    await page.getByRole('menuitem', { name: /ABJ-ADJ-01/ }).last().click(); await page.waitForTimeout(500);
-    await page.getByRole('button', { name: /Vers/ }).click(); await page.waitForTimeout(500);
-    await page.getByRole('menuitem', { name: /SPE-POR-01/ }).last().click(); await page.waitForTimeout(500);
-    await page.getByRole('button', { name: /Compte/ }).click(); await page.waitForTimeout(500);
-    await page.getByRole('menuitem', { name: 'Orange Money' }).last().click(); await page.waitForTimeout(500);
-    await fill(page, 'Montant', '150000');
-    await fill(page, 'Motif (facultatif)', 'Réappro float San-Pédro');
-  });
-  await step('14-transfers', async () => { await page.getByRole('button', { name: 'Transférer' }).click(); await page.waitForTimeout(1500); });
-  await step('15-dashboard-after-transfer', async () => { await page.getByRole('tab', { name: 'Tableau de bord' }).click(); await page.getByRole('button', { name: 'Actualiser' }).click(); await page.waitForTimeout(2000); });
-  await step('16-staff', async () => { await page.getByRole('tab', { name: 'Équipe' }).click(); await page.waitForTimeout(1500); });
-  await step('17-new-agent', async () => {
-    await page.getByRole('button', { name: 'Ajouter' }).click(); await page.waitForTimeout(800);
-    await fill(page, 'Nom complet', 'Ibrahim Soro');
-    await fill(page, 'Téléphone (10 chiffres)', '0700000106');
-    await fill(page, 'PIN provisoire (4 à 6 chiffres)', '5678');
-    await page.getByRole('button', { name: /Point de vente/ }).click(); await page.waitForTimeout(500);
-    await page.getByRole('menuitem', { name: /BKE-COM-01/ }).last().click(); await page.waitForTimeout(500);
-  });
-  await step('18-staff-after', async () => { await page.getByRole('button', { name: 'Créer' }).click(); await page.waitForTimeout(1500); });
-  await step('19-point-detail', async () => {
-    await page.getByRole('tab', { name: 'Points de vente' }).click(); await page.waitForTimeout(1500);
-    await page.getByRole('group', { name: /SPE-POR-01/ }).first().click(); await page.waitForTimeout(2000);
-  });
-}
+const step = stepper(page);
+const tab = async (name) => { await page.getByRole('tab', { name }).click(); await page.waitForTimeout(1500); };
+await login(page, '0700000001');
+await step('10-dashboard', async () => { await page.getByRole('button', { name: 'Se connecter' }).click(); await page.waitForTimeout(2500); });
+await step('11-dashboard-tables', async () => { await page.mouse.move(640, 500); await page.mouse.wheel(0, 900); });
+await step('12-points', () => tab('Points de vente'));
+await step('13-edit-point', async () => {
+  await page.getByRole('button', { name: 'Modifier le point' }).last().click(); await page.waitForTimeout(800);
+  await fill(page, 'Nom', 'San-Pédro Port Autonome');
+});
+await step('14-close-point', async () => {
+  await page.getByRole('switch', { name: /Point ouvert/ }).click().catch(() => page.getByText('Point ouvert').click());
+});
+await step('15-points-after-edit', async () => {
+  await page.getByRole('button', { name: 'Enregistrer' }).click(); await page.waitForTimeout(1500);
+  await page.mouse.move(640, 500); await page.mouse.wheel(0, 1500);
+});
+await step('16-transfer-form', async () => {
+  await tab('Transferts');
+  await page.getByRole('button', { name: 'Nouveau transfert' }).click(); await page.waitForTimeout(800);
+  await page.getByRole('button', { name: /Depuis/ }).click(); await page.waitForTimeout(500);
+  await page.getByRole('menuitem', { name: /ABJ-ADJ-01/ }).last().click(); await page.waitForTimeout(500);
+  await page.getByRole('button', { name: /Vers/ }).click(); await page.waitForTimeout(500);
+  await page.getByRole('menuitem', { name: /BKE-COM-01/ }).last().click(); await page.waitForTimeout(500);
+  await page.getByRole('button', { name: /Compte/ }).click(); await page.waitForTimeout(500);
+  await page.getByRole('menuitem', { name: 'Cash dans le GAB' }).last().click(); await page.waitForTimeout(500);
+  await fill(page, 'Montant', '300000');
+  await fill(page, 'Motif (facultatif)', 'Réappro GAB Bouaké');
+});
+await step('17-transfers', async () => { await page.getByRole('button', { name: 'Transférer' }).click(); await page.waitForTimeout(1500); });
+await step('18-staff', () => tab('Équipe'));
+await step('19-new-agent', async () => {
+  await page.getByRole('button', { name: 'Ajouter' }).click(); await page.waitForTimeout(800);
+  await fill(page, 'Nom complet', 'Ibrahim Soro');
+  await fill(page, 'Téléphone (10 chiffres)', '0700000106');
+  await fill(page, 'PIN provisoire (6 chiffres)', '851936');
+  await page.getByRole('button', { name: /Point de vente/ }).click(); await page.waitForTimeout(500);
+  await page.getByRole('menuitem', { name: /BKE-COM-01/ }).last().click(); await page.waitForTimeout(500);
+});
+await step('20-staff-after', async () => { await page.getByRole('button', { name: 'Créer' }).click(); await page.waitForTimeout(1500); });
+await step('21-settings', () => tab('Réglages'));
+await step('22-platforms', async () => { await page.getByRole('button', { name: /Plateformes/ }).click(); await page.waitForTimeout(1200); });
+await step('23-new-platform', async () => {
+  await page.getByRole('button', { name: 'Ajouter' }).click(); await page.waitForTimeout(800);
+  await page.getByRole('button', { name: /GAB \/ ABM/ }).last().click().catch(() => {});
+  await fill(page, 'Code (ex. DJAMO)', 'GABSGBCI');
+  await fill(page, 'Nom affiché', 'GAB partenaire');
+});
+await step('24-journal', async () => {
+  await page.getByRole('button', { name: 'Annuler' }).click(); await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Back' }).click().catch(() => page.keyboard.press('Escape'));
+  await page.waitForTimeout(800);
+  await page.getByRole('button', { name: /Journal de sécurité/ }).click(); await page.waitForTimeout(1500);
+});
 await browser.close();

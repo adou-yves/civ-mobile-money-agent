@@ -10,5 +10,5 @@ cd app && flutter build web --no-web-resources-cdn --dart-define=API_URL=http://
 cd build/web && python3 -m http.server 8080 &
 # 3. Screenshots (needs Google Chrome at /usr/bin/google-chrome)
 cd tools/demo && npm install && mkdir -p /tmp/demo/shots
-node agent.mjs && node manager.mjs admin && node manager.mjs supervisor
+node agent.mjs && node security.mjs && node manager.mjs
 ```

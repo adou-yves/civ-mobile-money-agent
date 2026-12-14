@@ -1,18 +1,46 @@
 import 'package:intl/intl.dart';
 
-/// Mobile money operators. Values match the backend's enum.
-enum Operator {
-  orange('ORANGE', 'Orange Money', 0xFFFF7900),
-  mtn('MTN', 'MTN MoMo', 0xFFFFCC00),
-  moov('MOOV', 'Moov Money', 0xFF0066B3),
-  wave('WAVE', 'Wave', 0xFF1DC8F2);
+/// A platform served at the points of sale, configured by head office:
+/// a mobile money wallet (Orange Money, Wave...) or an ABM (cash machine).
+class Platform {
+  Platform({required this.code, required this.name, required this.color, required this.kind, this.active = true});
 
-  const Operator(this.code, this.label, this.color);
+  factory Platform.fromJson(Map<String, dynamic> j) => Platform(
+    code: j['code'] as String,
+    name: j['name'] as String,
+    color: int.parse((j['color'] as String).substring(1), radix: 16) | 0xFF000000,
+    kind: j['kind'] as String? ?? 'MOBILE_MONEY',
+    active: j['active'] as bool? ?? true,
+  );
+
   final String code;
-  final String label;
+  final String name;
   final int color;
 
+  /// MOBILE_MONEY or ABM.
+  final String kind;
+  final bool active;
+
+  bool get isAbm => kind == 'ABM';
   String get floatAccount => 'FLOAT_$code';
+  String get machineAccount => 'MACHINE_$code';
+
+  /// Accounts the point holds for this platform.
+  List<String> get accounts => isAbm ? [machineAccount, floatAccount] : [floatAccount];
+
+  /// Operation types an agent can record on this platform.
+  List<OperationType> get agentTypes => isAbm
+      ? [OperationType.abmDispensed, OperationType.abmLoad, OperationType.abmUnload, OperationType.commissionReceived]
+      : [OperationType.cashIn, OperationType.cashOut, OperationType.floatPurchase, OperationType.commissionReceived];
+
+  String get colorHex => '#${(color & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+}
+
+/// The company's platforms, loaded at sign-in from the server.
+class Platforms {
+  static List<Platform> all = [];
+  static List<Platform> get active => all.where((p) => p.active).toList();
+  static Platform? byCode(String? code) => all.where((p) => p.code == code).firstOrNull;
 }
 
 enum OperationType {
@@ -21,13 +49,20 @@ enum OperationType {
   floatPurchase('FLOAT_PURCHASE', 'Achat de float'),
   capitalDeposit('CAPITAL_DEPOSIT', 'Apport de fonds'),
   capitalWithdrawal('CAPITAL_WITHDRAWAL', 'Retrait de fonds'),
-  commissionReceived('COMMISSION_RECEIVED', 'Commission reçue');
+  commissionReceived('COMMISSION_RECEIVED', 'Commission reçue'),
+  abmLoad('ABM_LOAD', 'Chargement du GAB'),
+  abmUnload('ABM_UNLOAD', 'Déchargement du GAB'),
+  abmDispensed('ABM_DISPENSED', 'Retraits distribués par le GAB');
 
   const OperationType(this.code, this.label);
   final String code;
   final String label;
 
   bool get involvesCustomer => this == cashIn || this == cashOut;
+  bool get isCapital => this == capitalDeposit || this == capitalWithdrawal;
+
+  /// Money coming into the drawer or the company.
+  bool get incoming => this == cashIn || this == capitalDeposit || this == abmUnload || this == commissionReceived;
 }
 
 /// An operation recorded at the counter. [clientId] is generated on the device
@@ -49,7 +84,9 @@ class Operation {
   final String clientId;
   final OperationType type;
   final int amount;
-  final Operator? operator;
+
+  /// Platform code (ORANGE, WAVE, ABM...), or null for the cash drawer.
+  final String? operator;
   final String? operatorRef;
   final String? customerPhone;
   final String? customerIdType;
@@ -63,7 +100,7 @@ class Operation {
     'clientId': clientId,
     'type': type.code,
     'amount': amount,
-    if (operator != null) 'operator': operator!.code,
+    if (operator != null) 'operator': operator,
     if (operatorRef != null && operatorRef!.isNotEmpty) 'operatorRef': operatorRef,
     if (customerPhone != null || customerIdType != null)
       'customer': {
@@ -81,7 +118,7 @@ class Operation {
       clientId: j['clientId'] as String,
       type: OperationType.values.firstWhere((t) => t.code == j['type']),
       amount: j['amount'] as int,
-      operator: j['operator'] == null ? null : Operator.values.firstWhere((o) => o.code == j['operator']),
+      operator: j['operator'] as String?,
       operatorRef: j['operatorRef'] as String?,
       customerPhone: customer?['phone'] as String?,
       customerIdType: customer?['idType'] as String?,
@@ -97,16 +134,25 @@ final _xof = NumberFormat.decimalPattern('fr');
 /// Today's date in Côte d'Ivoire (UTC+0), as the API expects it.
 String today() => DateTime.now().toUtc().toIso8601String().substring(0, 10);
 
-/// Label for a ledger account such as CASH or FLOAT_ORANGE.
-String accountLabel(String account) => account == 'CASH'
-    ? 'Espèces'
-    : Operator.values.where((o) => o.floatAccount == account).map((o) => o.label).firstOrNull ?? account;
+/// Label for a ledger account such as CASH, FLOAT_ORANGE or MACHINE_ABM.
+String accountLabel(String account) {
+  if (account == 'CASH') return 'Espèces en caisse';
+  final code = account.substring(account.indexOf('_') + 1);
+  final p = Platforms.byCode(code);
+  if (p == null) return account;
+  if (!p.isAbm) return p.name;
+  // Short labels fit the balance tiles; name the machine only when there are several.
+  final which = Platforms.all.where((x) => x.isAbm).length > 1 ? ' ${p.name}' : '';
+  return account.startsWith('MACHINE_') ? 'Cash dans le GAB$which' : 'Dû par la banque$which';
+}
 
-String roleLabel(String role) => switch (role) {
-  'ADMIN' => 'Administrateur',
-  'SUPERVISOR' => 'Superviseur',
-  _ => 'Agent',
-};
+/// Colour of a ledger account's platform (green for the cash drawer).
+int accountColor(String account) {
+  if (account == 'CASH') return 0xFF2E7D32;
+  return Platforms.byCode(account.substring(account.indexOf('_') + 1))?.color ?? 0xFF9E9E9E;
+}
+
+String roleLabel(String role) => role == 'ADMIN' ? 'Siège (administrateur)' : 'Agent';
 
 String operationLabel(String code) =>
     OperationType.values.where((t) => t.code == code).map((t) => t.label).firstOrNull ?? code;

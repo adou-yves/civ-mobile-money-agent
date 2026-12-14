@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../session.dart';
 
-/// The day across the network: activity, holdings per operator, alerts and regions.
+/// The day across the network: activity, holdings per platform (including ABMs), alerts and regions.
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key, required this.session});
   final Session session;
@@ -45,11 +45,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _Kpi('Opérations', '${total['operations']}', Icons.receipt_long),
                   _Kpi('Dépôts', formatXof(total['cashIn'] as int), Icons.south_west),
                   _Kpi('Retraits', formatXof(total['cashOut'] as int), Icons.north_east),
-                  _Kpi(
-                    'Commissions estimées',
-                    formatXof(total['commission'] as int),
-                    Icons.payments_outlined,
-                  ),
+                  if (Platforms.active.any((p) => p.isAbm))
+                    _Kpi('Retraits GAB', formatXof(total['abmDispensed'] as int? ?? 0), Icons.atm),
+                  _Kpi('Commissions estimées', formatXof(total['commission'] as int), Icons.payments_outlined),
                 ],
               ),
               const SizedBox(height: 20),
@@ -61,9 +59,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   dense: true,
                   leading: Icon(Icons.warning_amber, color: theme.colorScheme.error),
                   title: Text('${a['code']} · ${accountLabel(a['account'] as String)} bas'),
-                  subtitle: Text(
-                    '${formatXof(a['balance'] as int)} (seuil ${formatXof(a['threshold'] as int)})',
-                  ),
+                  subtitle: Text('${formatXof(a['balance'] as int)} (seuil ${formatXof(a['threshold'] as int)})'),
                 ),
               if (inactive.isNotEmpty)
                 ListTile(
@@ -73,21 +69,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   subtitle: Text(inactive.join(', ')),
                 ),
               const SizedBox(height: 20),
-              Text('Par opérateur', style: theme.textTheme.titleMedium),
+              Text('Par plateforme', style: theme.textTheme.titleMedium),
               _Table(
-                header: const ['Opérateur', 'Float total', 'Opérations', 'Dépôts', 'Retraits'],
+                header: const ['Plateforme', 'Solde total', 'Opérations', 'Dépôts', 'Retraits'],
                 rows: [
-                  for (final o in Operator.values)
+                  for (final p in Platforms.active.where((p) => !p.isAbm))
                     [
-                      o.label,
-                      formatXof(holdings[o.floatAccount] as int),
-                      '${byOperator[o.code]['operations']}',
-                      formatXof(byOperator[o.code]['cashIn'] as int),
-                      formatXof(byOperator[o.code]['cashOut'] as int),
+                      p.name,
+                      formatXof(holdings[p.floatAccount] as int? ?? 0),
+                      '${byOperator[p.code]?['operations'] ?? 0}',
+                      formatXof(byOperator[p.code]?['cashIn'] as int? ?? 0),
+                      formatXof(byOperator[p.code]?['cashOut'] as int? ?? 0),
                     ],
                   ['Espèces (toutes caisses)', formatXof(holdings['CASH'] as int), '', '', ''],
                 ],
               ),
+              for (final p in Platforms.active.where((p) => p.isAbm)) ...[
+                const SizedBox(height: 20),
+                Text('${p.name} (guichets automatiques)', style: theme.textTheme.titleMedium),
+                _Table(
+                  header: const ['Cash dans les GAB', 'Distribué aujourd\'hui', 'À recevoir de la banque'],
+                  rows: [
+                    [
+                      formatXof(holdings[p.machineAccount] as int? ?? 0),
+                      formatXof(byOperator[p.code]?['abmDispensed'] as int? ?? 0),
+                      formatXof(holdings[p.floatAccount] as int? ?? 0),
+                    ],
+                  ],
+                ),
+              ],
               const SizedBox(height: 20),
               Text('Par région', style: theme.textTheme.titleMedium),
               _Table(

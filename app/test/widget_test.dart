@@ -27,7 +27,7 @@ Operation op(String id, {OperationType type = OperationType.cashIn, int amount =
   clientId: id,
   type: type,
   amount: amount,
-  operator: Operator.wave,
+  operator: 'WAVE',
   customerPhone: '0707070707',
   occurredAt: DateTime.utc(2026, 12, 14, 9),
   recordedBy: 'agent-1',
@@ -64,6 +64,22 @@ void main() {
     await queue.discard('b');
     expect(queue.pending, isEmpty);
     expect(queue.rejected, isEmpty);
+  });
+
+  test('platforms come from the server, including an ABM', () {
+    Platforms.all = [
+      Platform.fromJson({'code': 'ORANGE', 'name': 'Orange Money', 'color': '#FF7900', 'kind': 'MOBILE_MONEY'}),
+      Platform.fromJson({'code': 'ABM', 'name': 'GAB / ABM', 'color': '#6A1B9A', 'kind': 'ABM', 'active': true}),
+    ];
+    final abm = Platforms.byCode('ABM')!;
+    expect(abm.isAbm, isTrue);
+    expect(abm.accounts, ['MACHINE_ABM', 'FLOAT_ABM']);
+    expect(abm.colorHex, '#6A1B9A');
+    expect(abm.agentTypes.first, OperationType.abmDispensed);
+    expect(accountLabel('MACHINE_ABM'), 'Cash dans le GAB');
+    expect(accountLabel('FLOAT_ABM'), 'Dû par la banque');
+    expect(accountLabel('FLOAT_ORANGE'), 'Orange Money');
+    expect(accountColor('FLOAT_ORANGE'), 0xFFFF7900);
   });
 
   test('formats francs without decimals', () {

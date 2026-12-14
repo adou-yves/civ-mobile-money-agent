@@ -14,17 +14,14 @@ class ReconcileScreen extends StatefulWidget {
 }
 
 class _ReconcileScreenState extends State<ReconcileScreen> {
-  final _controllers = <String, TextEditingController>{
-    'CASH': TextEditingController(),
-    for (final o in Operator.values) o.floatAccount: TextEditingController(),
+  late final _controllers = <String, TextEditingController>{
+    for (final a in widget.state.balances.keys) a: TextEditingController(),
   };
   Map<String, dynamic>? _result;
   String? _error;
   bool _busy = false;
 
-  String _label(String account) => account == 'CASH'
-      ? 'Caisse (espèces)'
-      : Operator.values.firstWhere((o) => o.floatAccount == account).label;
+  String _label(String account) => accountLabel(account);
 
   Map<String, int> get _counted => {
     for (final e in _controllers.entries)
@@ -65,7 +62,10 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('Saisissez les montants comptés en caisse et lus sur chaque compte opérateur.'),
+          const Text(
+            'Saisissez les espèces comptées en caisse, le solde lu sur chaque compte mobile money '
+            'et, pour le GAB, le cash compté dans les cassettes.',
+          ),
           const SizedBox(height: 16),
           for (final e in _controllers.entries)
             Padding(
@@ -83,9 +83,7 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
             for (final l in lines)
               ListTile(
                 title: Text(_label(l['account'] as String)),
-                subtitle: Text(
-                  'Attendu ${formatXof(l['expected'] as int)} · compté ${formatXof(l['counted'] as int)}',
-                ),
+                subtitle: Text('Attendu ${formatXof(l['expected'] as int)} · compté ${formatXof(l['counted'] as int)}'),
                 trailing: Text(
                   formatXof(l['variance'] as int),
                   style: TextStyle(color: (l['variance'] as int) == 0 ? Colors.green : Colors.red),

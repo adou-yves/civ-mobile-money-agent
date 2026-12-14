@@ -6,6 +6,7 @@ import '../kiosk_state.dart';
 import '../models.dart';
 import '../offline_queue.dart';
 import '../session.dart';
+import 'change_pin_screen.dart';
 import 'reconcile_screen.dart';
 import 'record_screen.dart';
 
@@ -45,7 +46,7 @@ class _KioskScreenState extends State<KioskScreen> {
   @override
   Widget build(BuildContext context) {
     final k = widget.kiosk;
-    final isAgent = !widget.session.isManager;
+    final isAgent = !widget.session.isAdmin;
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) => Scaffold(
@@ -69,10 +70,18 @@ class _KioskScreenState extends State<KioskScreen> {
               onPressed: _refresh,
             ),
             if (isAgent)
-              IconButton(
-                tooltip: 'Déconnexion',
-                icon: const Icon(Icons.logout),
-                onPressed: widget.session.signOut,
+              PopupMenuButton<String>(
+                tooltip: 'Menu',
+                onSelected: (v) => v == 'pin'
+                    ? Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => ChangePinScreen(session: widget.session)),
+                      )
+                    : widget.session.signOut(),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'pin', child: Text('Changer mon code PIN')),
+                  PopupMenuItem(value: 'out', child: Text('Déconnexion')),
+                ],
               ),
           ],
         ),
@@ -81,16 +90,13 @@ class _KioskScreenState extends State<KioskScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              if (isAgent)
-                Text('Bonjour ${widget.session.userName}', style: Theme.of(context).textTheme.titleMedium),
+              if (isAgent) Text('Bonjour ${widget.session.userName}', style: Theme.of(context).textTheme.titleMedium),
               if (!state.online)
                 const Card(
                   child: ListTile(
                     leading: Icon(Icons.wifi_off),
                     title: Text('Hors ligne'),
-                    subtitle: Text(
-                      'Les opérations sont gardées sur le téléphone et envoyées dès le retour du réseau.',
-                    ),
+                    subtitle: Text('Les opérations sont gardées sur le téléphone et envoyées dès le retour du réseau.'),
                   ),
                 ),
               const SizedBox(height: 8),
@@ -131,7 +137,7 @@ class _KioskScreenState extends State<KioskScreen> {
                     onPressed: () => Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => RecordScreen(state: state, isManager: widget.session.isManager),
+                        builder: (_) => RecordScreen(state: state, isAdmin: widget.session.isAdmin),
                       ),
                     ),
                   ),
@@ -142,10 +148,8 @@ class _KioskScreenState extends State<KioskScreen> {
                     style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
                     icon: const Icon(Icons.fact_check_outlined),
                     label: const Text('Clôture du jour'),
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => ReconcileScreen(state: state)),
-                    ),
+                    onPressed: () =>
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => ReconcileScreen(state: state))),
                   ),
                 ),
               ],
@@ -163,10 +167,7 @@ class _BalanceGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = [
-      ('CASH', 'Espèces en caisse', Colors.green.shade700),
-      for (final o in Operator.values) (o.floatAccount, o.label, Color(o.color)),
-    ];
+    final items = [for (final a in balances.keys) (a, accountLabel(a), Color(accountColor(a)))];
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -210,9 +211,9 @@ class _OperationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final type = op['type'] as String;
-    final operator = Operator.values.where((o) => o.code == op['operator']).firstOrNull;
+    final operator = Platforms.byCode(op['operator'] as String?);
     final time = DateFormat.Hm('fr').format(DateTime.parse(op['occurredAt'] as String));
-    final incoming = type == 'CASH_IN' || type == 'CAPITAL_DEPOSIT';
+    final incoming = OperationType.values.where((t) => t.code == type).firstOrNull?.incoming ?? false;
     return ListTile(
       dense: true,
       leading: CircleAvatar(
@@ -220,10 +221,8 @@ class _OperationTile extends StatelessWidget {
         backgroundColor: operator == null ? Colors.grey : Color(operator.color),
         child: Icon(incoming ? Icons.south_west : Icons.north_east, size: 16, color: Colors.white),
       ),
-      title: Text('${operationLabel(type)} · ${operator?.label ?? 'Espèces'}'),
-      subtitle: Text(
-        '$time · ${op['recordedByName'] ?? ''}${op['kycRequired'] == true ? ' · pièce relevée' : ''}',
-      ),
+      title: Text('${operationLabel(type)} · ${operator?.name ?? 'Espèces'}'),
+      subtitle: Text('$time · ${op['recordedByName'] ?? ''}${op['kycRequired'] == true ? ' · pièce relevée' : ''}'),
       trailing: Text(formatXof(op['amount'] as int)),
     );
   }

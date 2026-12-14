@@ -49,9 +49,7 @@ class OfflineQueue {
     final rejectedIds = rejected.map((r) => r['clientId']).toSet();
     await _write(
       _pendingKey,
-      _read(_pendingKey)
-          .where((o) => !done.contains(o['clientId']) && !rejectedIds.contains(o['clientId']))
-          .toList(),
+      _read(_pendingKey).where((o) => !done.contains(o['clientId']) && !rejectedIds.contains(o['clientId'])).toList(),
     );
     await _write(_rejectedKey, [..._read(_rejectedKey), ...rejected]);
     return done.length;
@@ -60,6 +58,5 @@ class OfflineQueue {
   List<Map<String, dynamic>> _read(String key) =>
       (jsonDecode(_prefs.getString(key) ?? '[]') as List).cast<Map<String, dynamic>>();
 
-  Future<void> _write(String key, List<Map<String, dynamic>> value) =>
-      _prefs.setString(key, jsonEncode(value));
+  Future<void> _write(String key, List<Map<String, dynamic>> value) => _prefs.setString(key, jsonEncode(value));
 }

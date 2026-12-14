@@ -5,10 +5,11 @@ import '../models.dart';
 import '../session.dart';
 import 'dashboard_screen.dart';
 import 'points_screen.dart';
+import 'settings_screen.dart';
 import 'staff_screen.dart';
 import 'transfers_screen.dart';
 
-/// Head office (admin) and regional supervisors: the network of points of sale.
+/// Head office: the network of points of sale, staff, platforms and security.
 class ManagerShell extends StatefulWidget {
   const ManagerShell({super.key, required this.session, required this.prefs});
   final Session session;
@@ -33,7 +34,8 @@ class _ManagerShellState extends State<ManagerShell> {
         PointsScreen(key: ValueKey('p$_reload'), session: s, prefs: widget.prefs),
       ),
       ('Transferts', Icons.swap_horiz, TransfersScreen(key: ValueKey('t$_reload'), session: s)),
-      if (s.isAdmin) ('Équipe', Icons.group_outlined, StaffScreen(key: ValueKey('s$_reload'), session: s)),
+      ('Équipe', Icons.group_outlined, StaffScreen(key: ValueKey('s$_reload'), session: s)),
+      ('Réglages', Icons.settings_outlined, SettingsScreen(key: ValueKey('r$_reload'), session: s)),
     ];
     final tab = _tab.clamp(0, tabs.length - 1);
     return Scaffold(
@@ -51,7 +53,7 @@ class _ManagerShellState extends State<ManagerShell> {
             icon: const Icon(Icons.refresh),
             onPressed: () => setState(() => _reload++),
           ),
-          IconButton(tooltip: 'Déconnexion', icon: const Icon(Icons.logout), onPressed: s.signOut),
+          IconButton(tooltip: 'Déconnexion', icon: const Icon(Icons.logout), onPressed: () => s.signOut()),
         ],
       ),
       body: tabs[tab].$3,

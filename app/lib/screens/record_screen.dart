@@ -8,12 +8,13 @@ import '../models.dart';
 /// backend's KYC policy, which is the authority (it rejects missing ID anyway).
 const idRequiredFromXof = int.fromEnvironment('KYC_ID_REQUIRED_FROM_XOF', defaultValue: 100000);
 
+/// Records one operation in three taps: platform, type, amount.
 class RecordScreen extends StatefulWidget {
-  const RecordScreen({super.key, required this.state, this.isManager = false});
+  const RecordScreen({super.key, required this.state, this.isAdmin = false});
   final KioskState state;
 
-  /// Only managers may add or withdraw the company's own funds.
-  final bool isManager;
+  /// Only head office may add or withdraw the company's own funds.
+  final bool isAdmin;
 
   @override
   State<RecordScreen> createState() => _RecordScreenState();
@@ -21,18 +22,35 @@ class RecordScreen extends StatefulWidget {
 
 class _RecordScreenState extends State<RecordScreen> {
   final _form = GlobalKey<FormState>();
-  OperationType _type = OperationType.cashIn;
-  Operator? _operator = Operator.orange;
+
+  /// null = the cash drawer itself (head office capital movements).
+  Platform? _platform = Platforms.active.firstOrNull;
+  late OperationType _type = _types.first;
   final _amount = TextEditingController();
   final _phone = TextEditingController();
   final _ref = TextEditingController();
   final _idNumber = TextEditingController();
   String? _idType;
 
+  List<OperationType> get _types {
+    final p = _platform;
+    if (p == null) return [OperationType.capitalDeposit, OperationType.capitalWithdrawal];
+    return [
+      ...p.agentTypes,
+      if (widget.isAdmin) ...[OperationType.capitalDeposit, OperationType.capitalWithdrawal],
+    ];
+  }
+
   int get _amountValue => int.tryParse(_amount.text.replaceAll(RegExp(r'\s'), '')) ?? 0;
-  bool get _needsOperator =>
-      _type != OperationType.capitalDeposit && _type != OperationType.capitalWithdrawal;
   bool get _needsId => _type.involvesCustomer && _amountValue >= idRequiredFromXof;
+
+  String _help(OperationType t) => switch (t) {
+    OperationType.abmLoad => 'Espèces de la caisse mises dans les cassettes du GAB.',
+    OperationType.abmUnload => 'Espèces retirées du GAB (déchargement, rejets) et remises en caisse.',
+    OperationType.abmDispensed => 'Total payé aux clients par le GAB depuis le dernier relevé (compteur ou journal).',
+    OperationType.floatPurchase => 'Float électronique acheté au distributeur, payé en espèces.',
+    _ => '',
+  };
 
   @override
   void dispose() {
@@ -42,13 +60,18 @@ class _RecordScreenState extends State<RecordScreen> {
     super.dispose();
   }
 
+  void _pick(Platform? p) => setState(() {
+    _platform = p;
+    if (!_types.contains(_type)) _type = _types.first;
+  });
+
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
     final op = Operation(
       clientId: const Uuid().v4(),
       type: _type,
       amount: _amountValue,
-      operator: _needsOperator ? _operator : null,
+      operator: _platform?.code,
       operatorRef: _ref.text.trim(),
       customerPhone: _type.involvesCustomer ? _phone.text.trim() : null,
       customerIdType: _needsId ? _idType : null,
@@ -64,6 +87,7 @@ class _RecordScreenState extends State<RecordScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Nouvelle opération')),
       body: Form(
@@ -71,52 +95,53 @@ class _RecordScreenState extends State<RecordScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            SegmentedButton<OperationType>(
-              segments: const [
-                ButtonSegment(
-                  value: OperationType.cashIn,
-                  label: Text('Dépôt'),
-                  icon: Icon(Icons.south_west),
-                ),
-                ButtonSegment(
-                  value: OperationType.cashOut,
-                  label: Text('Retrait'),
-                  icon: Icon(Icons.north_east),
-                ),
-              ],
-              selected: {_type},
-              emptySelectionAllowed: true,
-              onSelectionChanged: (s) => setState(() => _type = s.isEmpty ? _type : s.first),
-            ),
+            Text('1. Plateforme', style: theme.textTheme.titleSmall),
             const SizedBox(height: 8),
-            DropdownButtonFormField<OperationType>(
-              initialValue: _type,
-              decoration: const InputDecoration(labelText: 'Type'),
-              items: [for (final t in OperationType.values) DropdownMenuItem(value: t, child: Text(t.label))],
-              onChanged: (t) => setState(() => _type = t!),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final p in Platforms.active)
+                  ChoiceChip(
+                    label: Text(p.name),
+                    avatar: Icon(p.isAbm ? Icons.atm : Icons.phone_android, color: Color(p.color)),
+                    selected: _platform?.code == p.code,
+                    onSelected: (_) => _pick(p),
+                  ),
+                if (widget.isAdmin)
+                  ChoiceChip(
+                    label: const Text('Caisse (fonds)'),
+                    avatar: const Icon(Icons.account_balance_wallet_outlined),
+                    selected: _platform == null,
+                    onSelected: (_) => _pick(null),
+                  ),
+              ],
             ),
-            if (_needsOperator) ...[
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final o in Operator.values)
-                    ChoiceChip(
-                      label: Text(o.label),
-                      avatar: CircleAvatar(backgroundColor: Color(o.color)),
-                      selected: _operator == o,
-                      onSelected: (_) => setState(() => _operator = o),
-                    ),
-                ],
-              ),
-            ],
             const SizedBox(height: 16),
+            Text('2. Opération', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final t in _types)
+                  ChoiceChip(label: Text(t.label), selected: _type == t, onSelected: (_) => setState(() => _type = t)),
+              ],
+            ),
+            if (_help(_type).isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_help(_type), style: theme.textTheme.bodySmall),
+              ),
+            const SizedBox(height: 16),
+            Text('3. Montant', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 8),
             TextFormField(
               key: const Key('amount'),
               controller: _amount,
               autofocus: true,
               keyboardType: TextInputType.number,
-              style: Theme.of(context).textTheme.headlineSmall,
+              style: theme.textTheme.headlineSmall,
               decoration: const InputDecoration(labelText: 'Montant', suffixText: 'F CFA'),
               onChanged: (_) => setState(() {}),
               validator: (_) => _amountValue > 0 ? null : 'Saisir un montant',
@@ -144,8 +169,7 @@ class _RecordScreenState extends State<RecordScreen> {
                   DropdownMenuItem(value: 'OTHER', child: Text('Autre')),
                 ],
                 onChanged: (v) => setState(() => _idType = v),
-                validator: (v) =>
-                    v == null ? 'Obligatoire à partir de ${formatXof(idRequiredFromXof)}' : null,
+                validator: (v) => v == null ? 'Obligatoire à partir de ${formatXof(idRequiredFromXof)}' : null,
               ),
               const SizedBox(height: 16),
               TextFormField(
@@ -154,14 +178,13 @@ class _RecordScreenState extends State<RecordScreen> {
                 validator: (v) => (v?.trim().isEmpty ?? true) ? 'Obligatoire' : null,
               ),
             ],
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _ref,
-              decoration: const InputDecoration(
-                labelText: 'Référence opérateur (SMS)',
-                helperText: 'Facultatif',
+            if (_platform != null && !_platform!.isAbm) ...[
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _ref,
+                decoration: const InputDecoration(labelText: 'Référence opérateur (SMS)', helperText: 'Facultatif'),
               ),
-            ),
+            ],
             const SizedBox(height: 24),
             FilledButton(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
