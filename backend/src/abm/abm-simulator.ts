@@ -6,6 +6,7 @@ import { machineAccount } from '../domain/types.js';
 import { LedgerStore } from '../store/ledger-store.js';
 import { AbmService } from './abm.service.js';
 import { AbmStore } from './abm-store.js';
+import type { AbmDevice, AbmOrder } from './abm-store.js';
 import { AbmOrdersService } from './abm-orders.service.js';
 
 /**
@@ -75,24 +76,75 @@ export class AbmSimulator implements OnApplicationShutdown {
     clearInterval(this.timer);
   }
 
+  /**
+   * Demo customers at the machine: those with an agent's code, those serving
+   * themselves (deposit, or withdrawal paid by approval, QR or SMS code), and
+   * now and then a new self-service customer.
+   */
+  private async customers(d: AbmDevice, report: AbmReport, now: Date) {
+    const late = (o: AbmOrder) =>
+      now.getTime() - Date.parse(o.updatedAt) >= this.customerDelayMs;
+    for (const o of await this.orders.active(d.kioskId, now)) {
+      if (o.machinePlatform !== d.platformCode) continue;
+      try {
+        if (o.status === 'WAITING' && late(o)) {
+          const job = await this.orders.redeem(d, this.orders.codeOf(o), now);
+          if (job.kind === 'WITHDRAWAL') report.dispensedCounter += job.amount;
+          await this.orders.complete(d, job.id, { ok: true }, now);
+        } else if (o.channel === 'SELF' && o.deviceId === d.id) {
+          if (o.status === 'AWAITING_PAYMENT' && o.payment?.method === 'OTP')
+            await this.orders.selfOtp(d, o.id, this.orders.demoOtp(o) ?? '');
+          else if (o.status === 'AT_MACHINE' && late(o)) {
+            // A depositor inserts some notes, below the limit; a withdrawal is paid in full.
+            const amount =
+              o.kind === 'DEPOSIT'
+                ? Math.max(1, Math.floor((this.rand() * o.amount) / 5_000)) *
+                  5_000
+                : o.amount;
+            if (o.kind === 'WITHDRAWAL') report.dispensedCounter += amount;
+            await this.orders.complete(d, o.id, { ok: true, amount }, now);
+          }
+        }
+      } catch (e) {
+        this.log.warn(`demo customer at ${d.serial}: ${(e as Error).message}`);
+      }
+    }
+    if (this.rand() < 0.3) {
+      const operator = ['ORANGE', 'MTN', 'MOOV', 'WAVE'][
+        Math.floor(this.rand() * 4)
+      ];
+      const msisdn = `07${String(Math.floor(this.rand() * 1e8)).padStart(8, '0')}`;
+      const deposit = this.rand() < 0.5;
+      try {
+        await this.orders.selfStart(
+          d,
+          deposit
+            ? { kind: 'DEPOSIT', operator, msisdn }
+            : {
+                kind: 'WITHDRAWAL',
+                operator,
+                // Half of them show their wallet app's QR instead of typing the number.
+                ...(this.rand() < 0.5
+                  ? { qr: `tel:+225${msisdn}` }
+                  : { msisdn }),
+                amount: [10_000, 20_000, 30_000, 50_000][
+                  Math.floor(this.rand() * 4)
+                ],
+              },
+          now,
+        );
+      } catch {
+        // Machine short of cash or float: the customer goes to the agent.
+      }
+    }
+  }
+
   async tick(companyId: string, now = new Date()) {
     for (const d of await this.store.list(companyId)) {
       if (!d.enabled || !d.report) continue;
       const report: AbmReport = structuredClone(d.report);
-      // Customers with an agent's code use the machine.
-      if (report.state === 'IN_SERVICE' && !report.faults.length) {
-        for (const o of await this.orders.active(d.kioskId, now)) {
-          if (
-            o.status !== 'WAITING' ||
-            o.machinePlatform !== d.platformCode ||
-            now.getTime() - Date.parse(o.updatedAt) < this.customerDelayMs
-          )
-            continue;
-          const job = await this.orders.redeem(d, this.orders.codeOf(o), now);
-          if (job.kind === 'WITHDRAWAL') report.dispensedCounter += job.amount;
-          await this.orders.complete(d, job.id, { ok: true }, now);
-        }
-      }
+      if (report.state === 'IN_SERVICE' && !report.faults.length)
+        await this.customers(d, report, now);
       // Staff loaded or unloaded the machine (recorded in the app): the cassettes follow.
       const expected = balanceOf(
         await this.ledger.balances(d.kioskId),

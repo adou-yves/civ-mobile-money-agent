@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { AbmReport } from './abm-health.js';
+import type { PayMethod } from '../wallets/wallet-gateway.js';
 
 /** An Automated Banking Machine connected to the platform through its gateway. */
 export interface AbmDevice {
@@ -58,9 +59,13 @@ export type OrderKind = (typeof ORDER_KINDS)[number];
  * AT_MACHINE: the machine accepted the code and is taking or paying the notes.
  * TO_SEND: deposit only, the machine has the notes; the agent sends the e-money.
  * DONE; CANCELLED by the agent; EXPIRED code not used in time;
- * FAILED: the machine could not finish (notes refused, jam...).
+ * FAILED: the machine could not finish (notes refused, jam...), or the
+ * customer's e-money payment failed.
+ * AWAITING_PAYMENT: withdrawal, the customer is paying the e-money (QR, SMS
+ * code or approval on their phone); the notes come once it is paid.
  */
 export const ORDER_STATUSES = [
+  'AWAITING_PAYMENT',
   'WAITING',
   'AT_MACHINE',
   'TO_SEND',
@@ -72,11 +77,33 @@ export const ORDER_STATUSES = [
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 /**
- * A deposit or withdrawal the agent prepares and the customer completes at
- * the point's ABM with a one-time code, so the agent never touches the notes.
+ * AGENT: prepared by the agent, who gives the customer a code for the machine.
+ * SELF: started by the customer alone at the machine (self-service).
+ */
+export type OrderChannel = 'AGENT' | 'SELF';
+
+/**
+ * A deposit or withdrawal served by the point's ABM: prepared by the agent
+ * (who gives the customer a one-time code) or started by the customer alone at
+ * the machine. Either way the agent never touches the notes.
  */
 export interface AbmOrder {
   id: string;
+  channel: OrderChannel;
+  /** Withdrawal paid through the operator (QR, SMS code, approval on the phone). */
+  payment?: {
+    method: PayMethod;
+    collectionId: string;
+    status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+    qrPayload?: string;
+    failure?: string;
+  };
+  /** Deposit: e-money sent to the customer's wallet by the platform. */
+  payout?: {
+    status: 'SUCCEEDED' | 'FAILED';
+    reference?: string;
+    failure?: string;
+  };
   /** Sent by the app so a retried request never creates two orders. */
   clientId: string;
   companyId: string;

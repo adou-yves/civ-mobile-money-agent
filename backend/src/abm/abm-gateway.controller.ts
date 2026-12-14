@@ -13,6 +13,8 @@ import { Public } from '../auth/auth.guard.js';
 import { ABM_STATES } from './abm-health.js';
 import { AbmService } from './abm.service.js';
 import { AbmOrdersService } from './abm-orders.service.js';
+import { ORDER_KINDS } from './abm-store.js';
+import { PAY_METHODS } from '../wallets/wallet-gateway.js';
 
 const heartbeatSchema = z.object({
   state: z.enum(ABM_STATES),
@@ -40,6 +42,22 @@ const completeSchema = z.object({
   amount: z.int().positive().optional(),
   message: z.string().max(200).optional(),
 });
+
+const selfStartSchema = z
+  .object({
+    kind: z.enum(ORDER_KINDS),
+    operator: z.string().regex(/^[A-Z0-9_]{2,20}$/),
+    msisdn: z
+      .string()
+      .regex(/^(\+225)?0\d{9}$/)
+      .transform((v) => v.slice(-10))
+      .optional(),
+    qr: z.string().min(4).max(500).optional(),
+    amount: z.int().positive().max(10_000_000).optional(),
+    payMethod: z.enum(PAY_METHODS).optional(),
+  })
+  .refine((d) => d.msisdn || d.qr, 'msisdn or qr required');
+const otpSchema = z.object({ otp: z.string().regex(/^\d{4,8}$/) });
 
 type RawRequest = Request & { rawBody?: Buffer };
 
@@ -115,5 +133,54 @@ export class AbmGatewayController {
   ) {
     const device = await this.machine(req, h);
     return this.orders.complete(device, id, this.parse(completeSchema, req));
+  }
+
+  /**
+   * Self-service: the customer identifies at the machine (number typed or
+   * wallet QR scanned) and chooses a deposit or a withdrawal.
+   */
+  @Post('self/start')
+  @HttpCode(200)
+  async selfStart(
+    @Req() req: RawRequest,
+    @Headers() h: Record<string, string>,
+  ) {
+    const device = await this.machine(req, h);
+    return this.orders.selfStart(device, this.parse(selfStartSchema, req));
+  }
+
+  /** Self-service withdrawal: has the customer paid yet? */
+  @Post('self/:id/status')
+  @HttpCode(200)
+  async selfStatus(
+    @Req() req: RawRequest,
+    @Headers() h: Record<string, string>,
+    @Param('id') id: string,
+  ) {
+    const device = await this.machine(req, h);
+    return this.orders.selfStatus(device, id);
+  }
+
+  /** Self-service withdrawal paid by SMS code: the code typed at the machine. */
+  @Post('self/:id/otp')
+  @HttpCode(200)
+  async selfOtp(
+    @Req() req: RawRequest,
+    @Headers() h: Record<string, string>,
+    @Param('id') id: string,
+  ) {
+    const device = await this.machine(req, h);
+    return this.orders.selfOtp(device, id, this.parse(otpSchema, req).otp);
+  }
+
+  @Post('self/:id/cancel')
+  @HttpCode(200)
+  async selfCancel(
+    @Req() req: RawRequest,
+    @Headers() h: Record<string, string>,
+    @Param('id') id: string,
+  ) {
+    const device = await this.machine(req, h);
+    return this.orders.selfCancel(device, id);
   }
 }

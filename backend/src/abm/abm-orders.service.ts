@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   HttpStatus,
@@ -7,6 +8,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { assertKioskAccess } from '../auth/access.js';
 import { AuditService } from '../auth/audit.service.js';
 import type { RequestMeta } from '../auth/audit.service.js';
 import { BUSINESS_CONFIG } from '../config.js';
@@ -19,7 +21,12 @@ import { floatAccount } from '../domain/types.js';
 import { dayRange } from '../kiosks/day.js';
 import { LedgerStore } from '../store/ledger-store.js';
 import type { User } from '../store/ledger-store.js';
-import { assertKioskAccess } from '../auth/access.js';
+import {
+  SimulatedWalletGateway,
+  WalletGateway,
+  phoneFromQr,
+} from '../wallets/wallet-gateway.js';
+import type { PayMethod } from '../wallets/wallet-gateway.js';
 import {
   newOrderCode,
   openKey,
@@ -36,7 +43,22 @@ export interface CreateOrderDto {
   operator: string;
   amount: number;
   customer?: Customer;
+  /** Withdrawal: reference of the e-money the customer already sent the point. */
   operatorRef?: string;
+  /** Withdrawal: or ask the operator for the payment (QR, SMS code, approval on the phone). */
+  payMethod?: PayMethod;
+}
+
+export interface SelfStartDto {
+  kind: OrderKind;
+  operator: string;
+  /** The customer's number, typed at the machine... */
+  msisdn?: string;
+  /** ...or read from the QR shown in their wallet app. */
+  qr?: string;
+  /** Withdrawal only; a deposit is whatever notes the customer inserts, up to the limit. */
+  amount?: number;
+  payMethod?: PayMethod;
 }
 
 /** The machine takes notes only; the smallest CFA franc note is 1 000 F. */
@@ -46,21 +68,29 @@ export const DEPOSIT_STEP = 1_000;
 const MAX_BAD_CODES = 5;
 const BAD_CODE_WINDOW_MS = 10 * 60_000;
 
+const OPEN = ['AWAITING_PAYMENT', 'WAITING', 'AT_MACHINE'];
+
 /**
- * Deposits and withdrawals served by the point's ABM. The agent prepares the
- * operation in the app and hands the customer a one-time code; the customer
- * types it at the machine, which takes or pays the notes. The agent handles
- * the e-money only, never the cash.
+ * Deposits and withdrawals served by the point's ABM, so nobody at the point
+ * handles the notes.
  *
- * Deposit: code → customer inserts notes → the machine reports what it counted
- * → the books move (notes into the machine, e-money out of the float) → the
- * agent sends the e-money and confirms with the operator's reference.
- * Withdrawal: the customer first sends the e-money to the agent → the agent
- * enters its reference and gets a code → the machine pays the notes → done.
+ * - With the agent: the agent prepares the operation and hands the customer a
+ *   one-time code for the machine. For a withdrawal the customer pays the
+ *   e-money first: sent to the point's number (SMS reference), or requested
+ *   through the operator by QR, SMS code or approval on their phone.
+ * - Self-service: the customer starts it alone at the machine, identified by
+ *   their number or their wallet app's QR, below the amount from which an ID
+ *   is required; above it, the agent steps in.
+ *
+ * Deposits: once the machine has counted the notes, the e-money is sent to the
+ * customer's wallet automatically when the operator link allows it; otherwise
+ * (or if that transfer fails) the agent sends it and confirms (TO_SEND).
  */
 @Injectable()
 export class AbmOrdersService {
   readonly codeMinutes = Number(process.env.ABM_CODE_MINUTES ?? 15);
+  /** Deposits go to the customer's wallet automatically (WALLET_AUTO_PAYOUT=false: the agent sends them). */
+  readonly autoPayout = process.env.WALLET_AUTO_PAYOUT !== 'false';
   private badCodes = new Map<string, number[]>();
 
   constructor(
@@ -68,8 +98,33 @@ export class AbmOrdersService {
     private readonly abm: AbmService,
     private readonly store: LedgerStore,
     private readonly audit: AuditService,
+    private readonly wallets: WalletGateway,
     @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
+
+  /** Largest operation a customer may do alone at the machine: below the ID threshold. */
+  get selfMax() {
+    return Number(
+      process.env.ABM_SELF_MAX_XOF ?? this.config.kyc.idRequiredFromXof - 1,
+    );
+  }
+
+  /** What the app needs to offer each wallet's payment methods. */
+  options() {
+    return {
+      selfMax: this.selfMax,
+      autoPayout: this.autoPayout,
+      methods: Object.fromEntries(
+        ['ORANGE', 'MTN', 'MOOV', 'WAVE'].map((op) => [
+          op,
+          {
+            pay: this.wallets.methods(op),
+            payout: this.autoPayout && this.wallets.canPayout(op),
+          },
+        ]),
+      ),
+    };
+  }
 
   // ---------- agent side ----------
 
@@ -86,22 +141,8 @@ export class AbmOrdersService {
     if (again) return this.view(again, true);
     if (!kiosk.active)
       throw new UnprocessableEntityException('this point of sale is closed');
-
-    const platform = (await this.store.listPlatforms(user.companyId)).find(
-      (p) => p.code === dto.operator && p.active,
-    );
-    if (!platform || platform.kind !== 'MOBILE_MONEY')
-      throw new UnprocessableEntityException(
-        `${dto.operator} is not an active wallet platform`,
-      );
-
-    const serving = await this.abm.servingMachine(kioskId);
-    if (!serving)
-      throw new UnprocessableEntityException({
-        message: 'no ABM can serve customers at this point right now',
-        reason: await this.abm.unavailableReason(kioskId),
-      });
-    const machinePlatform = serving.device.platformCode;
+    await this.assertWallet(user.companyId, dto.operator);
+    const serving = await this.serving(kioskId);
 
     const type = dto.kind === 'DEPOSIT' ? 'CASH_IN' : 'CASH_OUT';
     const kyc = checkKyc(this.config.kyc, type, dto.amount, dto.customer);
@@ -111,69 +152,57 @@ export class AbmOrdersService {
         missing: kyc.missing,
       });
 
-    const open = (await this.active(kioskId)).filter(
-      (o) => o.status === 'WAITING' || o.status === 'AT_MACHINE',
-    );
     if (dto.kind === 'DEPOSIT') {
       if (dto.amount % DEPOSIT_STEP)
         throw new UnprocessableEntityException(
           `the machine takes notes only: multiples of ${DEPOSIT_STEP} XOF`,
         );
       // The e-money must be there to send once the machine has the notes.
-      const float = balanceOf(
-        await this.store.balances(kioskId),
-        floatAccount(dto.operator),
-      );
-      const reserved = open
-        .filter((o) => o.kind === 'DEPOSIT' && o.operator === dto.operator)
-        .reduce((s, o) => s + o.amount, 0);
-      if (float - reserved < dto.amount)
+      if ((await this.freeFloat(kioskId, dto.operator)) < dto.amount)
         throw new UnprocessableEntityException(
           `insufficient balance in ${floatAccount(dto.operator)}`,
         );
     } else {
-      if (!dto.operatorRef)
+      if (!dto.operatorRef && !dto.payMethod)
         throw new UnprocessableEntityException({
           message: 'customer details missing',
           missing: ['operatorRef'],
         });
-      await this.assertNewRef(kioskId, dto.operatorRef);
-      if (dto.amount % serving.smallestNote)
-        throw new UnprocessableEntityException(
-          `the machine pays multiples of ${serving.smallestNote} XOF`,
-        );
-      const reserved = open
-        .filter((o) => o.kind === 'WITHDRAWAL')
-        .reduce((s, o) => s + o.amount, 0);
-      if (serving.cash - reserved < dto.amount)
-        throw new UnprocessableEntityException(
-          'the machine does not hold enough cash for this withdrawal',
-        );
+      if (dto.payMethod) {
+        this.assertMethod(dto.operator, dto.payMethod);
+        if (!dto.customer?.phone)
+          throw new UnprocessableEntityException({
+            message: 'customer details missing',
+            missing: ['phone'],
+          });
+      } else await this.assertNewRef(kioskId, dto.operatorRef!);
+      await this.assertCash(kioskId, serving, dto.amount);
     }
 
     const code = await this.uniqueCode(kioskId);
     const now = new Date();
-    const order = await this.abmStore.addOrder({
+    let order = await this.abmStore.addOrder({
+      channel: 'AGENT',
       clientId: dto.clientId,
       companyId: user.companyId,
       kioskId,
       kind: dto.kind,
       operator: dto.operator,
-      machinePlatform,
+      machinePlatform: serving.device.platformCode,
       amount: dto.amount,
       codeHash: orderCodeHash(kioskId, code),
       sealedCode: sealKey(code),
       status: 'WAITING',
       customer: dto.customer,
-      operatorRef: dto.operatorRef,
+      operatorRef: dto.payMethod ? undefined : dto.operatorRef,
       createdBy: user.id,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
-      expiresAt: new Date(
-        now.getTime() + this.codeMinutes * 60_000,
-      ).toISOString(),
+      expiresAt: this.expiry(now),
       codesIssued: 1,
     });
+    if (dto.kind === 'WITHDRAWAL' && dto.payMethod)
+      order = await this.requestPayment(order, dto.payMethod);
     if (kyc.required)
       await this.audit.log(
         user,
@@ -200,6 +229,12 @@ export class AbmOrdersService {
     return this.view(o, o.status === 'WAITING');
   }
 
+  /** Withdrawal paid by SMS code: the code the customer received. */
+  async otp(user: User, kioskId: string, id: string, otp: string) {
+    const o = await this.order(user, kioskId, id);
+    return this.view(await this.confirmOtp(o, otp), true);
+  }
+
   /** Deposit: the agent has sent the e-money to the customer. */
   async sent(user: User, kioskId: string, id: string, sentRef: string) {
     const o = await this.order(user, kioskId, id);
@@ -215,12 +250,14 @@ export class AbmOrdersService {
   }
 
   /**
-   * Cancels a code that was not used. For a withdrawal the customer's e-money
-   * is with the agent, who must send it back: the app says so.
+   * Cancels an operation not served yet. For a paid withdrawal the customer's
+   * e-money is with the company, which must send it back: the app says so.
    */
   async cancel(user: User, kioskId: string, id: string, meta?: RequestMeta) {
     const o = await this.order(user, kioskId, id);
-    if (!['WAITING', 'EXPIRED', 'FAILED'].includes(o.status))
+    if (
+      !['AWAITING_PAYMENT', 'WAITING', 'EXPIRED', 'FAILED'].includes(o.status)
+    )
       throw new ConflictException('this operation can no longer be cancelled');
     const done = await this.abmStore.updateOrder(o.id, {
       status: 'CANCELLED',
@@ -236,36 +273,39 @@ export class AbmOrdersService {
     return this.view(done);
   }
 
-  /** Withdrawal whose code expired or failed: a new code for the same customer. */
+  /**
+   * Paid withdrawal whose code expired or whose machine failed (or a
+   * self-service one the customer left): a new code, so the agent finishes it.
+   */
   async reissue(user: User, kioskId: string, id: string) {
     const o = await this.order(user, kioskId, id);
-    if (o.kind !== 'WITHDRAWAL' || !['EXPIRED', 'FAILED'].includes(o.status))
-      throw new ConflictException('only an unpaid withdrawal gets a new code');
-    if (!(await this.abm.servingMachine(kioskId)))
-      throw new UnprocessableEntityException({
-        message: 'no ABM can serve customers at this point right now',
-        reason: await this.abm.unavailableReason(kioskId),
-      });
+    if (
+      o.kind !== 'WITHDRAWAL' ||
+      !o.operatorRef ||
+      !['EXPIRED', 'FAILED'].includes(o.status)
+    )
+      throw new ConflictException('only a paid withdrawal gets a new code');
+    await this.serving(kioskId);
     const code = await this.uniqueCode(kioskId);
     const now = new Date();
     return this.view(
       await this.abmStore.updateOrder(o.id, {
+        channel: 'AGENT',
+        createdBy: o.channel === 'SELF' ? user.id : o.createdBy,
         status: 'WAITING',
         codeHash: orderCodeHash(kioskId, code),
         sealedCode: sealKey(code),
         message: undefined,
         deviceId: undefined,
         updatedAt: now.toISOString(),
-        expiresAt: new Date(
-          now.getTime() + this.codeMinutes * 60_000,
-        ).toISOString(),
+        expiresAt: this.expiry(now),
         codesIssued: o.codesIssued + 1,
       }),
       true,
     );
   }
 
-  // ---------- machine side ----------
+  // ---------- machine side: the agent's codes ----------
 
   /** The customer typed a code at the machine. */
   async redeem(device: AbmDevice, code: string, now = new Date()) {
@@ -299,20 +339,114 @@ export class AbmOrdersService {
       deviceId: device.id,
       updatedAt: now.toISOString(),
     });
-    const wallet = (await this.store.listPlatforms(o.companyId)).find(
-      (p) => p.code === o.operator,
-    );
     return {
       id: o.id,
       kind: o.kind,
       amount: o.amount,
-      wallet: wallet?.name ?? o.operator,
+      wallet: await this.walletName(o),
     };
   }
 
+  // ---------- machine side: self-service ----------
+
+  /**
+   * The customer starts a deposit or withdrawal alone at the machine. A deposit
+   * goes straight to the notes; a withdrawal waits for the e-money payment.
+   */
+  async selfStart(device: AbmDevice, dto: SelfStartDto, now = new Date()) {
+    const msisdn = dto.msisdn ?? (dto.qr ? phoneFromQr(dto.qr) : null);
+    if (!msisdn || !/^0\d{9}$/.test(msisdn))
+      throw new BadRequestException(
+        dto.qr ? 'QR code not recognised' : 'a 10-digit number is required',
+      );
+    await this.assertWallet(device.companyId, dto.operator);
+    const serving = await this.serving(device.kioskId);
+    if (serving.device.id !== device.id)
+      throw new UnprocessableEntityException(
+        'this machine is not serving customers',
+      );
+
+    let amount: number;
+    let method: PayMethod | undefined;
+    if (dto.kind === 'DEPOSIT') {
+      // Notes up to the self-service limit, as far as the float covers the e-money.
+      const float = await this.freeFloat(device.kioskId, dto.operator);
+      amount =
+        Math.floor(Math.min(this.selfMax, float) / DEPOSIT_STEP) * DEPOSIT_STEP;
+      if (amount < DEPOSIT_STEP)
+        throw new UnprocessableEntityException(
+          `insufficient balance in ${floatAccount(dto.operator)}`,
+        );
+    } else {
+      amount = dto.amount ?? 0;
+      if (!Number.isSafeInteger(amount) || amount <= 0)
+        throw new BadRequestException('a withdrawal needs an amount');
+      if (amount > this.selfMax)
+        throw new UnprocessableEntityException({
+          message: 'above the self-service limit: see the agent',
+          code: 'SEE_AGENT',
+          limit: this.selfMax,
+        });
+      method = dto.payMethod ?? this.wallets.methods(dto.operator)[0];
+      this.assertMethod(dto.operator, method);
+      await this.assertCash(device.kioskId, serving, amount);
+    }
+
+    let order = await this.abmStore.addOrder({
+      channel: 'SELF',
+      clientId: `self:${device.id}:${now.getTime()}`,
+      companyId: device.companyId,
+      kioskId: device.kioskId,
+      kind: dto.kind,
+      operator: dto.operator,
+      machinePlatform: device.platformCode,
+      amount,
+      codeHash: '',
+      sealedCode: '',
+      status: 'AT_MACHINE',
+      deviceId: device.id,
+      customer: { phone: msisdn },
+      createdBy: `${DEVICE_ACTOR}${device.serial}`,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      expiresAt: this.expiry(now),
+      codesIssued: 0,
+    });
+    if (method) order = await this.requestPayment(order, method);
+    return this.machineView(order);
+  }
+
+  /** The machine polls until the customer has paid (withdrawal). */
+  async selfStatus(device: AbmDevice, id: string) {
+    return this.machineView(await this.selfOrder(device, id));
+  }
+
+  async selfOtp(device: AbmDevice, id: string, otp: string) {
+    const o = await this.selfOrder(device, id);
+    return this.machineView(await this.confirmOtp(o, otp));
+  }
+
+  /** The customer gave up at the machine before paying or inserting notes. */
+  async selfCancel(device: AbmDevice, id: string) {
+    const o = await this.selfOrder(device, id);
+    const unpaid =
+      o.status === 'AWAITING_PAYMENT' ||
+      (o.kind === 'DEPOSIT' && o.status === 'AT_MACHINE');
+    if (!unpaid)
+      throw new ConflictException('this operation can no longer be cancelled');
+    return this.machineView(
+      await this.abmStore.updateOrder(o.id, {
+        status: 'CANCELLED',
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+  }
+
+  // ---------- machine side: both ----------
+
   /**
    * The machine finished: for a deposit, `amount` is what it counted (at most
-   * the amount asked); for a withdrawal, what it paid (the full amount).
+   * the amount allowed); for a withdrawal, what it paid (the full amount).
    */
   async complete(
     device: AbmDevice,
@@ -348,7 +482,7 @@ export class AbmOrdersService {
       throw new UnprocessableEntityException(
         o.kind === 'WITHDRAWAL'
           ? 'a withdrawal is paid in full'
-          : 'a deposit cannot exceed the amount asked',
+          : 'a deposit cannot exceed the amount allowed',
       );
 
     const op: OperationInput = {
@@ -360,7 +494,7 @@ export class AbmOrdersService {
       operatorRef: o.operatorRef,
       customer: o.customer as Customer | undefined,
       occurredAt: at,
-      // The agent who served the customer is accountable; the machine is in the timeline.
+      // The agent who served the customer is accountable; self-service: the machine.
       recordedBy: o.createdBy,
     };
     if (!(await this.store.findOperation(o.kioskId, op.clientId)))
@@ -380,18 +514,40 @@ export class AbmOrdersService {
         postingsFor(op),
       );
     if (o.kind === 'WITHDRAWAL') await this.abm.creditCounter(device, amount);
-    await this.abmStore.updateOrder(o.id, {
-      status: o.kind === 'DEPOSIT' ? 'TO_SEND' : 'DONE',
-      cashAmount: amount,
-      updatedAt: at,
-    });
     await this.abmStore.addEvent({
       deviceId: device.id,
       at,
-      kind: o.kind === 'DEPOSIT' ? 'CODE_DEPOSIT' : 'CODE_WITHDRAWAL',
+      kind: `${o.channel === 'SELF' ? 'SELF' : 'CODE'}_${o.kind}`,
       amount,
     });
-    return { ok: true, status: o.kind === 'DEPOSIT' ? 'TO_SEND' : 'DONE' };
+    if (o.kind === 'WITHDRAWAL') {
+      await this.abmStore.updateOrder(o.id, {
+        status: 'DONE',
+        cashAmount: amount,
+        updatedAt: at,
+      });
+      return { ok: true, status: 'DONE' };
+    }
+    // Deposit: send the e-money to the customer's wallet.
+    let patch: Partial<AbmOrder> = { status: 'TO_SEND', cashAmount: amount };
+    if (this.autoPayout && this.wallets.canPayout(o.operator)) {
+      const p = await this.wallets.payout({
+        operator: o.operator,
+        msisdn: o.customer?.phone ?? '',
+        amount,
+        reference: o.id,
+      });
+      patch =
+        p.status === 'SUCCEEDED'
+          ? { ...patch, payout: p, status: 'DONE', sentRef: p.reference }
+          : {
+              ...patch,
+              payout: p,
+              message: `automatic transfer failed: ${p.failure}`,
+            };
+    }
+    await this.abmStore.updateOrder(o.id, { ...patch, updatedAt: at });
+    return { ok: true, status: patch.status, sentRef: patch.sentRef ?? null };
   }
 
   /** Demo simulator: the code of a waiting order, as the customer would type it. */
@@ -399,22 +555,166 @@ export class AbmOrdersService {
     return openKey(o.sealedCode);
   }
 
+  /** Demo simulator: the SMS code the customer received. */
+  demoOtp(o: AbmOrder) {
+    const w = this.wallets as unknown as { demoOtp?(id: string): string };
+    return o.payment && w.demoOtp
+      ? w.demoOtp(o.payment.collectionId)
+      : undefined;
+  }
+
   // ---------- helpers ----------
 
-  /** The point's orders, with codes past their time marked EXPIRED. */
+  /**
+   * The point's orders, brought up to date: payments the operator confirmed
+   * or refused, and codes past their time marked EXPIRED.
+   */
   async active(kioskId: string, now = new Date()) {
     const out = [];
-    for (const o of await this.abmStore.orders(kioskId)) {
-      if (o.status === 'WAITING' && o.expiresAt < now.toISOString())
-        out.push(
-          await this.abmStore.updateOrder(o.id, {
-            status: 'EXPIRED',
-            updatedAt: now.toISOString(),
-          }),
-        );
-      else out.push(o);
-    }
+    for (const o of await this.abmStore.orders(kioskId))
+      out.push(await this.refresh(o, now));
     return out;
+  }
+
+  private async refresh(o: AbmOrder, now = new Date()) {
+    const at = now.toISOString();
+    if (o.status === 'AWAITING_PAYMENT' && o.payment) {
+      const c = await this.wallets.collection(o.payment.collectionId);
+      if (c?.status === 'SUCCEEDED')
+        return this.abmStore.updateOrder(o.id, {
+          // Paid: the agent's code becomes usable; at the machine, the notes come out.
+          status: o.channel === 'SELF' ? 'AT_MACHINE' : 'WAITING',
+          operatorRef: c.reference,
+          payment: { ...o.payment, status: 'SUCCEEDED', failure: undefined },
+          expiresAt: this.expiry(now),
+          updatedAt: at,
+        });
+      if (c?.status === 'FAILED')
+        return this.abmStore.updateOrder(o.id, {
+          status: 'FAILED',
+          payment: { ...o.payment, status: 'FAILED', failure: c.failure },
+          message: `payment refused: ${c.failure ?? 'refused'}`,
+          updatedAt: at,
+        });
+    }
+    const unpaidSelf =
+      o.channel === 'SELF' && o.status === 'AT_MACHINE' && o.kind === 'DEPOSIT';
+    if (
+      (o.status === 'WAITING' ||
+        o.status === 'AWAITING_PAYMENT' ||
+        unpaidSelf) &&
+      o.expiresAt < at
+    )
+      return this.abmStore.updateOrder(o.id, {
+        status: 'EXPIRED',
+        updatedAt: at,
+      });
+    return o;
+  }
+
+  private async requestPayment(o: AbmOrder, method: PayMethod) {
+    const c = await this.wallets.collect({
+      operator: o.operator,
+      msisdn: o.customer?.phone ?? '',
+      amount: o.amount,
+      method,
+      reference: o.id,
+    });
+    return this.abmStore.updateOrder(o.id, {
+      status: 'AWAITING_PAYMENT',
+      payment: {
+        method,
+        collectionId: c.id,
+        status: 'PENDING',
+        qrPayload: c.qrPayload,
+      },
+    });
+  }
+
+  private async confirmOtp(o: AbmOrder, otp: string) {
+    if (o.status !== 'AWAITING_PAYMENT' || o.payment?.method !== 'OTP')
+      throw new ConflictException('no SMS code expected for this operation');
+    const c = await this.wallets.confirmOtp(o.payment.collectionId, otp);
+    if (c.status === 'PENDING')
+      throw new UnprocessableEntityException({
+        message: 'wrong SMS code',
+        code: 'WRONG_OTP',
+      });
+    return this.refresh(o);
+  }
+
+  private async serving(kioskId: string) {
+    const serving = await this.abm.servingMachine(kioskId);
+    if (!serving)
+      throw new UnprocessableEntityException({
+        message: 'no ABM can serve customers at this point right now',
+        reason: await this.abm.unavailableReason(kioskId),
+      });
+    return serving;
+  }
+
+  private async assertWallet(companyId: string, operator: string) {
+    const platform = (await this.store.listPlatforms(companyId)).find(
+      (p) => p.code === operator && p.active,
+    );
+    if (!platform || platform.kind !== 'MOBILE_MONEY')
+      throw new UnprocessableEntityException(
+        `${operator} is not an active wallet platform`,
+      );
+  }
+
+  private assertMethod(operator: string, method: PayMethod) {
+    if (!this.wallets.methods(operator).includes(method))
+      throw new UnprocessableEntityException(
+        `${operator} does not offer ${method} payment here`,
+      );
+  }
+
+  /** Float not yet promised to open deposits. */
+  private async freeFloat(kioskId: string, operator: string) {
+    const float = balanceOf(
+      await this.store.balances(kioskId),
+      floatAccount(operator),
+    );
+    const reserved = (await this.active(kioskId))
+      .filter(
+        (o) =>
+          OPEN.includes(o.status) &&
+          o.kind === 'DEPOSIT' &&
+          o.operator === operator,
+      )
+      .reduce((s, o) => s + o.amount, 0);
+    return float - reserved;
+  }
+
+  private async assertCash(
+    kioskId: string,
+    serving: { cash: number; smallestNote: number },
+    amount: number,
+  ) {
+    if (amount % serving.smallestNote)
+      throw new UnprocessableEntityException(
+        `the machine pays multiples of ${serving.smallestNote} XOF`,
+      );
+    const reserved = (await this.active(kioskId))
+      .filter((o) => OPEN.includes(o.status) && o.kind === 'WITHDRAWAL')
+      .reduce((s, o) => s + o.amount, 0);
+    if (serving.cash - reserved < amount)
+      throw new UnprocessableEntityException(
+        'the machine does not hold enough cash for this withdrawal',
+      );
+  }
+
+  private expiry(now: Date) {
+    return new Date(now.getTime() + this.codeMinutes * 60_000).toISOString();
+  }
+
+  private async walletName(o: AbmOrder) {
+    return (
+      (await this.store.listPlatforms(o.companyId)).find(
+        (p) => p.code === o.operator,
+      )?.name ?? o.operator
+    );
   }
 
   private async uniqueCode(kioskId: string) {
@@ -449,28 +749,70 @@ export class AbmOrdersService {
 
   private async order(user: User, kioskId: string, id: string) {
     await this.kiosk(user, kioskId);
-    await this.active(kioskId);
     const o = await this.abmStore.getOrder(id);
     if (!o || o.kioskId !== kioskId)
       throw new NotFoundException('operation not found');
-    return o;
+    return this.refresh(o);
+  }
+
+  private async selfOrder(device: AbmDevice, id: string) {
+    const o = await this.abmStore.getOrder(id);
+    if (!o || o.deviceId !== device.id || o.channel !== 'SELF')
+      throw new NotFoundException('no operation in progress with this id');
+    return this.refresh(o);
+  }
+
+  private paymentView(o: AbmOrder) {
+    if (!o.payment) return null;
+    return {
+      method: o.payment.method,
+      status: o.payment.status,
+      qrPayload: o.payment.qrPayload ?? null,
+      failure: o.payment.failure ?? null,
+      // Simulated operators only: the SMS code the customer would read on their phone.
+      ...(this.wallets instanceof SimulatedWalletGateway &&
+      o.payment.method === 'OTP' &&
+      o.payment.status === 'PENDING'
+        ? { demoOtp: this.demoOtp(o) ?? null }
+        : {}),
+    };
+  }
+
+  /** What the machine needs to drive its screen. */
+  private async machineView(o: AbmOrder) {
+    return {
+      id: o.id,
+      kind: o.kind,
+      status: o.status,
+      /** Deposit: the most the customer may insert; withdrawal: the amount to pay. */
+      amount: o.amount,
+      wallet: await this.walletName(o),
+      payment: this.paymentView(o),
+      message: o.message ?? null,
+    };
   }
 
   view(o: AbmOrder, withCode = false) {
     return {
       id: o.id,
       clientId: o.clientId,
+      channel: o.channel,
       kind: o.kind,
       operator: o.operator,
       amount: o.amount,
       cashAmount: o.cashAmount ?? null,
       status: o.status,
       needsAction: needsAction(o),
-      code: withCode && o.status === 'WAITING' ? openKey(o.sealedCode) : null,
+      code:
+        withCode && o.status === 'WAITING' && o.sealedCode
+          ? openKey(o.sealedCode)
+          : null,
       expiresAt: o.expiresAt,
       customerPhone: o.customer?.phone ?? null,
       operatorRef: o.operatorRef ?? null,
       sentRef: o.sentRef ?? null,
+      payment: this.paymentView(o),
+      autoSent: o.payout?.status === 'SUCCEEDED',
       message: o.message ?? null,
       createdBy: o.createdBy,
       createdAt: o.createdAt,
@@ -482,12 +824,14 @@ export class AbmOrdersService {
 }
 
 /**
- * Someone still owes the customer something: a code to use, notes being
- * handled, e-money to send, or (withdrawal) cash or a refund after a failure.
+ * Someone still owes the customer something: a payment or code in progress,
+ * notes being handled, e-money to send, or (paid withdrawal) cash or a refund
+ * after a failure.
  */
 export const needsAction = (o: AbmOrder) =>
-  o.status === 'WAITING' ||
-  o.status === 'AT_MACHINE' ||
+  // A customer serving themselves at the machine needs no one, unless it goes wrong.
+  (OPEN.includes(o.status) && o.channel !== 'SELF') ||
   o.status === 'TO_SEND' ||
   (o.kind === 'WITHDRAWAL' &&
+    !!o.operatorRef &&
     (o.status === 'EXPIRED' || o.status === 'FAILED'));

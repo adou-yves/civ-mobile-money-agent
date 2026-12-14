@@ -13,6 +13,10 @@ import {
 } from './../src/demo/seed.js';
 import { signRequest } from './../src/abm/abm-signature.js';
 import { configureApp } from './../src/setup.js';
+import {
+  SimulatedWalletGateway,
+  WalletGateway,
+} from './../src/wallets/wallet-gateway.js';
 
 const DAY = '2026-12-14';
 
@@ -554,21 +558,48 @@ describe('Kiosk network API (e2e)', () => {
       amount: 45_000,
     }).expect(200);
 
-    const s1 = await summary();
-    expect(s1.balances.MACHINE_ABM).toBe(s0.balances.MACHINE_ABM + 45_000);
-    expect(s1.balances.FLOAT_ORANGE).toBe(s0.balances.FLOAT_ORANGE - 45_000);
-    expect(s1.balances.CASH).toBe(s0.balances.CASH);
-    const toSend = (
+    // The e-money went to the customer's wallet automatically.
+    const sentAuto = (
       await api('get', `/machine-orders/${dep.body.id}`).expect(200)
+    ).body;
+    expect(sentAuto).toMatchObject({
+      status: 'DONE',
+      cashAmount: 45_000,
+      code: null,
+      autoSent: true,
+      needsAction: false,
+    });
+    expect(sentAuto.sentRef).toMatch(/^OR/);
+
+    // If the automatic transfer fails, the agent sends it and confirms.
+    const dep2 = await api('post', '/machine-orders')
+      .send({
+        ...depositBody,
+        clientId: randomUUID(),
+        amount: 5_000,
+        customer: { phone: '0707070799' },
+      })
+      .expect(201);
+    const job2 = await gw('orders/redeem', { code: dep2.body.code }).expect(
+      200,
+    );
+    await gw(`orders/${job2.body.id}/complete`, { ok: true }).expect(200);
+    const toSend = (
+      await api('get', `/machine-orders/${dep2.body.id}`).expect(200)
     ).body;
     expect(toSend).toMatchObject({
       status: 'TO_SEND',
-      cashAmount: 45_000,
-      code: null,
+      autoSent: false,
+      needsAction: true,
     });
-    await api('post', `/machine-orders/${dep.body.id}/sent`)
+    expect(toSend.message).toMatch(/automatic transfer failed/);
+    await api('post', `/machine-orders/${dep2.body.id}/sent`)
       .send({ sentRef: 'CI0001' })
       .expect(200);
+    const s1 = await summary();
+    expect(s1.balances.MACHINE_ABM).toBe(s0.balances.MACHINE_ABM + 50_000);
+    expect(s1.balances.FLOAT_ORANGE).toBe(s0.balances.FLOAT_ORANGE - 50_000);
+    expect(s1.balances.CASH).toBe(s0.balances.CASH);
 
     // Withdrawal: the customer has sent the e-money; the machine pays the notes.
     const wd = {
@@ -658,6 +689,178 @@ describe('Kiosk network API (e2e)', () => {
       .send({ ...wd, clientId: randomUUID(), operatorRef: 'MP900' })
       .expect(422);
     expect(r.body.reason).toBe('FAULT');
+  });
+
+  it('takes e-money by QR, SMS code or phone approval, and lets customers serve themselves', async () => {
+    const wallets = app.get(WalletGateway) as SimulatedWalletGateway;
+    Object.assign(wallets, { approveMs: 0 }); // the demo customer approves at once
+    const agent = await login(DEMO_USERS.agents[0]); // Plateau
+    const kioskId = agent.body.user.kioskIds[0] as string;
+    const plateau = DEMO_MACHINES[0].serial;
+    const gw = (path: string, body: object) => {
+      const raw = JSON.stringify(body);
+      const at = new Date().toISOString();
+      return request(server)
+        .post(`/v1/abm/gateway/${path}`)
+        .set('content-type', 'application/json')
+        .set('x-abm-serial', plateau)
+        .set('x-abm-timestamp', at)
+        .set('x-abm-signature', signRequest(demoMachineKey(plateau), at, raw))
+        .send(raw);
+    };
+    const api = (method: 'get' | 'post', path: string) =>
+      request(server)
+        [method](`/v1/kiosks/${kioskId}${path}`)
+        .set('authorization', agent.auth);
+    const summary = async () => (await api('get', '/summary').expect(200)).body;
+
+    const opts = (await api('get', '/machine-orders/options').expect(200)).body;
+    expect(opts.methods.WAVE.pay).toEqual(['QR']);
+    expect(opts.methods.ORANGE.pay).toContain('OTP');
+    expect(opts.selfMax).toBe(99_999);
+
+    const wd = {
+      kind: 'WITHDRAWAL',
+      amount: 20_000,
+      customer: { phone: '0505050505' },
+    };
+    // A method the operator does not offer is refused.
+    await api('post', '/machine-orders')
+      .send({
+        ...wd,
+        clientId: randomUUID(),
+        operator: 'WAVE',
+        payMethod: 'OTP',
+      })
+      .expect(422);
+
+    // QR (Wave): the customer scans the QR on the agent's screen and approves.
+    const qr = await api('post', '/machine-orders')
+      .send({
+        ...wd,
+        clientId: randomUUID(),
+        operator: 'WAVE',
+        payMethod: 'QR',
+      })
+      .expect(201);
+    expect(qr.body).toMatchObject({ status: 'AWAITING_PAYMENT', code: null });
+    expect(qr.body.payment.qrPayload).toMatch(/^https:\/\//);
+    const paid = (await api('get', `/machine-orders/${qr.body.id}`).expect(200))
+      .body;
+    expect(paid.status).toBe('WAITING');
+    expect(paid.code).toMatch(/^\d{6}$/);
+    expect(paid.operatorRef).toMatch(/^WA/);
+
+    // SMS code (Orange): wrong code, then the right one.
+    const otp = await api('post', '/machine-orders')
+      .send({
+        ...wd,
+        clientId: randomUUID(),
+        operator: 'ORANGE',
+        payMethod: 'OTP',
+      })
+      .expect(201);
+    expect(otp.body.payment.demoOtp).toMatch(/^\d{6}$/);
+    const wrong = otp.body.payment.demoOtp === '000000' ? '111111' : '000000';
+    const bad = await api('post', `/machine-orders/${otp.body.id}/otp`)
+      .send({ otp: wrong })
+      .expect(422);
+    expect(bad.body.code).toBe('WRONG_OTP');
+    const ok = await api('post', `/machine-orders/${otp.body.id}/otp`)
+      .send({ otp: otp.body.payment.demoOtp })
+      .expect(200);
+    expect(ok.body.status).toBe('WAITING');
+    expect(ok.body.code).toMatch(/^\d{6}$/);
+    // Three wrong codes: the operator refuses the payment.
+    const otp2 = await api('post', '/machine-orders')
+      .send({
+        ...wd,
+        clientId: randomUUID(),
+        operator: 'ORANGE',
+        payMethod: 'OTP',
+      })
+      .expect(201);
+    const wrong2 = otp2.body.payment.demoOtp === '000000' ? '111111' : '000000';
+    for (let n = 0; n < 2; n++)
+      await api('post', `/machine-orders/${otp2.body.id}/otp`)
+        .send({ otp: wrong2 })
+        .expect(422);
+    const refused = await api('post', `/machine-orders/${otp2.body.id}/otp`)
+      .send({ otp: wrong2 })
+      .expect(200);
+    expect(refused.body).toMatchObject({
+      status: 'FAILED',
+      needsAction: false,
+    });
+
+    // Self-service deposit: the customer shows their wallet QR, inserts notes.
+    const s0 = await summary();
+    await gw('self/start', {
+      kind: 'DEPOSIT',
+      operator: 'MTN',
+      qr: 'nothing',
+    }).expect(400);
+    const sd = await gw('self/start', {
+      kind: 'DEPOSIT',
+      operator: 'MTN',
+      qr: 'momo://pay?to=%2B2250102030405',
+    }).expect(200);
+    expect(sd.body).toMatchObject({ status: 'AT_MACHINE', amount: 99_000 });
+    await gw(`orders/${sd.body.id}/complete`, {
+      ok: true,
+      amount: 15_000,
+    }).expect(200);
+    const s1 = await summary();
+    expect(s1.balances.MACHINE_ABM).toBe(s0.balances.MACHINE_ABM + 15_000);
+    expect(s1.balances.FLOAT_MTN).toBe(s0.balances.FLOAT_MTN - 15_000);
+    const list = (await api('get', '/machine-orders').expect(200)).body;
+    const self = list.find((o: { id: string }) => o.id === sd.body.id);
+    expect(self).toMatchObject({
+      channel: 'SELF',
+      status: 'DONE',
+      autoSent: true,
+      customerPhone: '0102030405',
+    });
+    expect(self.createdBy).toBe(`device:${plateau}`);
+
+    // Self-service withdrawal above the limit: the agent must step in.
+    const big = await gw('self/start', {
+      kind: 'WITHDRAWAL',
+      operator: 'MTN',
+      msisdn: '0102030405',
+      amount: 150_000,
+    }).expect(422);
+    expect(big.body.code).toBe('SEE_AGENT');
+    // Below it: approval on the phone, then the machine pays the notes.
+    const sw = await gw('self/start', {
+      kind: 'WITHDRAWAL',
+      operator: 'MTN',
+      msisdn: '0102030405',
+      amount: 25_000,
+    }).expect(200);
+    expect(sw.body).toMatchObject({
+      status: 'AWAITING_PAYMENT',
+      payment: { method: 'PROMPT' },
+    });
+    // Not paid yet in the books: the machine cannot pay out before the status says so.
+    const st = await gw(`self/${sw.body.id}/status`, {}).expect(200);
+    expect(st.body.status).toBe('AT_MACHINE');
+    await gw(`orders/${sw.body.id}/complete`, { ok: true }).expect(200);
+    const s2 = await summary();
+    expect(s2.balances.MACHINE_ABM).toBe(s1.balances.MACHINE_ABM - 25_000);
+    expect(s2.balances.FLOAT_MTN).toBe(s1.balances.FLOAT_MTN + 25_000);
+    expect(s2.balances.CASH).toBe(s0.balances.CASH);
+
+    // An unpaid self-service withdrawal cannot be completed by the machine.
+    Object.assign(wallets, { approveMs: 60_000 });
+    const sw2 = await gw('self/start', {
+      kind: 'WITHDRAWAL',
+      operator: 'MTN',
+      msisdn: '0102030405',
+      amount: 10_000,
+    }).expect(200);
+    await gw(`orders/${sw2.body.id}/complete`, { ok: true }).expect(404);
+    await gw(`self/${sw2.body.id}/cancel`, {}).expect(200);
   });
 
   it('runs a counter day for an agent: serve, retry offline, refuse, reconcile', async () => {

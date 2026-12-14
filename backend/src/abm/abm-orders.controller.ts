@@ -7,6 +7,7 @@ import type { User } from '../store/ledger-store.js';
 import { AbmOrdersService } from './abm-orders.service.js';
 import type { CreateOrderDto } from './abm-orders.service.js';
 import { ORDER_KINDS } from './abm-store.js';
+import { PAY_METHODS } from '../wallets/wallet-gateway.js';
 
 const idParam = z.uuid();
 const ref = z.string().trim().min(4).max(64);
@@ -16,6 +17,7 @@ const createSchema = z.object({
   operator: z.string().regex(PLATFORM_CODE),
   amount: z.int().positive().max(10_000_000),
   operatorRef: ref.optional(),
+  payMethod: z.enum(PAY_METHODS).optional(),
   customer: z
     .object({
       phone: z
@@ -30,6 +32,7 @@ const createSchema = z.object({
     .optional(),
 });
 const sentSchema = z.object({ sentRef: ref });
+const otpSchema = z.object({ otp: z.string().regex(/^\d{4,8}$/) });
 
 /**
  * Deposits and withdrawals the customer completes at the point's ABM with a
@@ -57,6 +60,17 @@ export class AbmOrdersController {
     return this.orders.list(user, kioskId);
   }
 
+  /** Payment methods each wallet offers, self-service limit, automatic transfers. */
+  @Get('options')
+  options(
+    @CurrentUser() user: User,
+    @Param('kioskId', { schema: idParam }) kioskId: string,
+  ) {
+    void user;
+    void kioskId;
+    return this.orders.options();
+  }
+
   @Get(':id')
   get(
     @CurrentUser() user: User,
@@ -76,6 +90,18 @@ export class AbmOrdersController {
     @Body({ schema: sentSchema }) dto: { sentRef: string },
   ) {
     return this.orders.sent(user, kioskId, id, dto.sentRef);
+  }
+
+  /** Withdrawal paid by SMS code: the code the customer received from their operator. */
+  @Post(':id/otp')
+  @HttpCode(200)
+  otp(
+    @CurrentUser() user: User,
+    @Param('kioskId', { schema: idParam }) kioskId: string,
+    @Param('id', { schema: idParam }) id: string,
+    @Body({ schema: otpSchema }) dto: { otp: string },
+  ) {
+    return this.orders.otp(user, kioskId, id, dto.otp);
   }
 
   @Post(':id/cancel')

@@ -17,6 +17,10 @@ import { DemoSeeder } from '../demo/seed.js';
 import { NetworkController } from '../network/network.controller.js';
 import { NetworkService } from '../network/network.service.js';
 import { InMemoryLedgerStore, LedgerStore } from '../store/ledger-store.js';
+import {
+  SimulatedWalletGateway,
+  WalletGateway,
+} from '../wallets/wallet-gateway.js';
 import { UsersController } from '../users/users.controller.js';
 import { KiosksController } from './kiosks.controller.js';
 import { KiosksService } from './kiosks.service.js';
@@ -44,6 +48,8 @@ import { KiosksService } from './kiosks.service.js';
     DemoSeeder,
     { provide: LedgerStore, useClass: InMemoryLedgerStore },
     { provide: BUSINESS_CONFIG, useFactory: loadBusinessConfig },
+    // Demo: simulated operators. Production: one adapter per operator or aggregator.
+    { provide: WalletGateway, useClass: SimulatedWalletGateway },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
 })

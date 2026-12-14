@@ -295,22 +295,34 @@ export class DemoSeeder implements OnApplicationBootstrap {
       const machineServes = DEMO_MACHINES.some(
         (m) => m.point === i && !m.fault,
       );
+      const machineSerial = DEMO_MACHINES.find((m) => m.point === i)?.serial;
       /** A deposit or withdrawal the customer completed at the machine with a code. */
       const viaMachine = async (
         input: Omit<OperationInput, 'clientId' | 'recordedBy'>,
         status: 'DONE' | 'TO_SEND',
+        channel: 'AGENT' | 'SELF' = 'AGENT',
       ) => {
         const kind = input.type === 'CASH_IN' ? 'DEPOSIT' : 'WITHDRAWAL';
         const id = randomUUID();
         const code = newOrderCode();
+        // Self-service: the machine, not an agent, recorded it.
+        const by =
+          channel === 'SELF'
+            ? ({ id: `device:${machineSerial}` } as User)
+            : agents[i];
         const ok = await post(
           { ...input, viaMachine: DEMO_ABM.code },
-          agents[i],
+          by,
           `order:${id}`,
         );
         if (!ok) return;
         const created = new Date(Date.parse(input.occurredAt) - 120_000);
+        const sentRef =
+          status === 'DONE' && kind === 'DEPOSIT'
+            ? `${input.operator!.slice(0, 2)}P${Math.floor(rand() * 1e10)}`
+            : undefined;
         await this.abmStore.addOrder({
+          channel,
           clientId: randomUUID(),
           companyId: company.id,
           kioskId: k.id,
@@ -323,12 +335,13 @@ export class DemoSeeder implements OnApplicationBootstrap {
           status,
           customer: input.customer,
           operatorRef: input.operatorRef,
-          sentRef:
-            status === 'DONE' && kind === 'DEPOSIT'
-              ? `CI${Math.floor(rand() * 1e10)}`
-              : undefined,
+          sentRef,
+          // Deposits: the e-money went to the customer's wallet automatically.
+          payout: sentRef
+            ? { status: 'SUCCEEDED', reference: sentRef }
+            : undefined,
           cashAmount: input.amount,
-          createdBy: agents[i].id,
+          createdBy: by.id,
           createdAt: created.toISOString(),
           updatedAt: input.occurredAt,
           expiresAt: new Date(created.getTime() + 15 * 60_000).toISOString(),
@@ -394,7 +407,13 @@ export class DemoSeeder implements OnApplicationBootstrap {
             ? { operatorRef: `MP${Math.floor(rand() * 1e10)}` }
             : {}),
         } as const;
-        if (machineServes) await viaMachine(input, 'DONE');
+        // Smaller amounts: often done by the customer alone at the machine.
+        if (machineServes)
+          await viaMachine(
+            input,
+            'DONE',
+            !big && n % 2 === 0 ? 'SELF' : 'AGENT',
+          );
         else await post(input, agents[i]);
       }
       if (machineServes && i === 0) {
