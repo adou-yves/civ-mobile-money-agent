@@ -74,7 +74,9 @@ opens at http://localhost:3000/ and the GAB screen at http://localhost:3000/gab.
 (demo PIN 582417). `WEB_DIR` is what makes the API serve the web build; leave it unset in production.
 
 Manga-style stories of how the app works, one per edition, are in `docs/manga/` (source and
-renderer: `docs/manga/source/`, `tools/demo/render-manga.mjs`).
+renderer: `docs/manga/source/`, `tools/demo/render-manga.mjs`). Each comes in English (`agents-page-N.jpg`,
+`gab-page-N.jpg`) and French (`agents-fr-page-N.jpg`, `gab-fr-page-N.jpg`); the French books are generated from the
+English ones by `tools/demo/translate-manga-fr.py`, so edit the English source and the table there, then re-run it.
 
 ## API (v1)
 

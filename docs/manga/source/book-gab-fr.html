@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Kiosque Express · Édition 2 · 100 % GAB</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="pages"></div>
+<script src="lib.js"></script>
+<script>
+// Edition 2: the company operates only through GABs. No agents: customers alone at the machine, head office behind.
+BOOK.name = 'Édition 2 · 100 % GAB';
+BOOK.total = 5;
+const pages = [];
+
+// ===== Cover =====
+pages.push(`
+  ${P(40, 40, 1120, 1620, 'bg-sunset', `
+    <div class="badge-ed" style="left:60px;top:60px;transform:rotate(-4deg)">ÉDITION 2 · 100 % GAB</div>
+    <div class="title" style="left:60px;top:170px;font-size:150px;transform:rotate(-3deg)">LE GAB<br>FAIT<br>TOUT !</div>
+    <div class="cover-sub" style="left:70px;top:650px;width:560px">Ni guichet ni file : les clients déposent et retirent seuls, le siège fait tourner les machines.</div>
+    ${gab('happy', { x: 640, y: 120, h: 640, notes: true })}
+    ${S('24/7', 980, 110, 90, 12, 'teal')}
+    ${bust('mariam', 'happy', { x: 60, y: 900, h: 460, phone: true })}
+    ${bust('koffi', 'wink', { x: 430, y: 960, h: 400, flip: true, phone: true })}
+    ${bust('kone', 'smile', { x: 780, y: 900, h: 460, flip: true })}
+    ${CAST('Mariam · cliente', 110, 1380, -3)}
+    ${CAST('Koffi · client', 470, 1380, 2)}
+    ${CAST('Mme Koné · siège', 820, 1380, -2)}
+    <div class="cover-sub" style="left:70px;top:1500px;font-size:22px;width:1000px">Une histoire illustrée de l’application de démonstration. Entreprise, personnages et montants fictifs.</div>
+  `)}
+`);
+
+// ===== Chapter 1: a deposit, alone =====
+pages.push(`
+  ${P(40, 90, 1120, 520, 'bg-night', `
+    ${C('Abidjan, Cocody. 21 h. Les boutiques sont fermées… mais pas le GAB.', 20, 20, 520)}
+    ${bust('mariam', 'smile', { x: 70, y: 180, h: 330, phone: true })}
+    ${B('Pas d’agent ? Pas de souci. Deux boutons, c’est tout.', 360, 110, 300, 't-bl')}
+    ${SH('gg-home.png', 720, 40, 360, 2)}
+    ${S('BIP!', 640, 380, 70, -8, 'teal')}
+  `)}
+  ${P(40, 628, 560, 600, 'bg-tone', `
+    ${SH('gg-deposit.png', 170, 30, 360, -2)}
+    ${bust('mariam', 'determined', { x: 0, y: 320, h: 280, phone: true })}
+    ${B('QR Wave scanné, 27 000 F de billets dedans !', 240, 450, 290, 't-tl rect')}
+    ${S('VRRRR', 30, 60, 66, -10, 'lilac')}
+  `)}
+  ${P(618, 628, 542, 600, 'bg-speed', `
+    ${SH('gg-deposit-done.png', 30, 30, 360, 2)}
+    ${gab('happy', { x: 340, y: 320, h: 270 })}
+    ${S('BZZT!', 40, 440, 70, -8, 'amber')}
+  `, '--cx:70%;--cy:70%')}
+  ${P(40, 1246, 1120, 410, 'bg-warm', `
+    ${F('COMMENT ÇA MARCHE', 'Le client scanne le QR de son application Orange, MTN, Moov ou Wave (ou tape son numéro), insère ses billets, et la monnaie électronique arrive aussitôt sur son compte.', 30, 40, 600, '', '1')}
+    ${F('SANS PIÈCE SOUS 100 000 F', 'Les petits dépôts et retraits n’en demandent pas plus. Au-delà, le GAB lit la pièce d’identité.', 670, 60, 420, 'mint', '★')}
+  `)}
+  ${head(1, 'CHAPITRE 1', 'Un dépôt à 21 h, en solo')}
+`);
+
+// ===== Chapter 2: a big withdrawal, ID at the machine =====
+pages.push(`
+  ${P(40, 90, 560, 620, 'bg-tone', `
+    ${bust('koffi', 'smile', { x: 0, y: 300, h: 320, phone: true })}
+    ${B('250 000 F de mon MTN MoMo pour la boutique.', 18, 30, 280, 't-bl')}
+    ${SH('gg-id.png', 260, 140, 280, 3)}
+  `)}
+  ${P(618, 90, 542, 620, 'bg-speed', `
+    ${idcard(60, 130, 300, -12)}
+    ${gab('smile', { x: 320, y: 230, h: 360 })}
+    ${S('SCAN!', 60, 400, 80, -8, 'teal')}
+    ${B('Votre pièce d’identité, s’il vous plaît !', 230, 40, 260, 't-br')}
+  `, '--cx:60%;--cy:55%')}
+  ${P(40, 728, 1120, 470, 'bg-lines', `
+    ${C('Puis le client paie depuis son téléphone : MTN envoie une demande de paiement.', 20, 20, 560)}
+    ${bust('koffi', 'surprised', { x: 60, y: 130, h: 330, phone: true })}
+    ${B('Une demande de 250 000 F… je valide avec mon code secret.', 330, 110, 300, 't-bl')}
+    ${SH('gg-approve.png', 700, 40, 360, 2)}
+    ${S('BZZT!', 600, 360, 64, -8, 'amber')}
+  `)}
+  ${P(40, 1216, 620, 440, 'bg-speed', `
+    ${SH('gg-take.png', 270, 30, 320, 3)}
+    ${gab('happy', { x: 20, y: 60, h: 330 })}
+    ${S('FRRT FRRT', 250, 340, 66, -6, 'coral')}
+  `, '--cx:25%;--cy:50%')}
+  ${P(678, 1216, 482, 440, 'bg-warm', `
+    ${F('PLAFONDS', 'Sans pièce : jusqu’à 99 999 F. Avec la pièce lue par le GAB : jusqu’à 1 000 000 F par opération.', 20, 26, 430, '', '₣')}
+    ${F('PAYÉ D’ABORD', 'Les billets ne sortent qu’une fois le paiement confirmé par l’opérateur.', 20, 230, 430, 'coral', '!')}
+  `)}
+  ${head(2, 'CHAPITRE 2', 'Un gros retrait : le GAB lit la pièce')}
+`);
+
+// ===== Chapter 3: head office console =====
+pages.push(`
+  ${P(40, 90, 1120, 640, 'bg-tone', `
+    ${bust('kone', 'determined', { x: 10, y: 300, h: 330 })}
+    ${C('Au siège, Mme Koné pilote tout le réseau depuis une seule application.', 20, 20, 380, 'dark')}
+    ${B('5 GAB, 4 servent les clients, 100 % libre-service.', 20, 120, 300, 't-br')}
+    ${PH('g02-dashboard.png', 380, 30, 260, -2, 580)}
+    ${PH('g03-dashboard-today.png', 680, 40, 260, 3, 560)}
+    ${S('EN DIRECT', 880, 70, 52, 10, 'teal')}
+  `)}
+  ${P(40, 748, 560, 640, 'plain', `
+    ${PH('g04-dashboard-watch.png', 26, 26, 260, -2, 590)}
+    ${gab('sick', { x: 320, y: 300, h: 260 })}
+    ${B('Adjamé bloqué, Cocody à court de billets !', 300, 70, 230, 't-bl')}
+    ${S('!!', 470, 240, 80, 10, 'amber')}
+  `)}
+  ${P(618, 748, 542, 640, 'bg-warm', `
+    ${PH('g10-gab-list.png', 26, 26, 260, 2, 590)}
+    ${F('TOUTES LES QUELQUES SECONDES', 'Chaque GAB envoie un état signé : billets dans les cassettes, pannes, porte, compteurs.', 290, 80, 230, 'mint', '✓')}
+  `)}
+  ${P(40, 1406, 1120, 250, 'bg-lines', `
+    ${bust('kone', 'smile', { x: 40, y: 20, h: 230 })}
+    ${B('Une commande à distance : « hors service » en attendant le technicien.', 260, 50, 460, 't-bl rect')}
+    ${S('CLIC', 800, 80, 70, -8, 'lilac')}
+  `)}
+  ${head(3, 'CHAPITRE 3', 'Le siège voit chaque GAB')}
+`);
+
+// ===== Chapter 4: keeping the GABs full =====
+pages.push(`
+  ${P(40, 90, 560, 660, 'bg-tone', `
+    ${PH('g06-site-home.png', 280, 30, 250, 3, 600)}
+    ${bust('kone', 'determined', { x: -10, y: 350, h: 300 })}
+    ${B('Un site : charger, collecter, recharger le float, clôturer la journée.', 18, 60, 260, 't-br rect')}
+  `)}
+  ${P(618, 90, 542, 660, 'plain', `
+    ${PH('g09-replenish.png', 26, 26, 260, -2, 600)}
+    ${B('2 000 000 F pour le Plateau ce soir.', 300, 90, 220, 't-bl')}
+    ${S('OK!', 380, 300, 70, 10, 'teal')}
+  `)}
+  ${P(40, 768, 1120, 470, 'bg-speed', `
+    ${van(40, 190, 440)}
+    ${S('VROOOM', 60, 70, 80, -8, 'amber')}
+    ${gab('happy', { x: 620, y: 60, h: 380, notes: true })}
+    ${B('Cassettes pleines, merci !', 860, 80, 220, 't-bl')}
+    ${C('Le convoyeur remplit et vide les GAB pour le siège.', 540, 400, 560, 'dark')}
+  `, '--cx:30%;--cy:60%')}
+  ${P(40, 1256, 620, 400, 'bg-warm', `
+    ${F('FLOAT', 'Quand le float d’un portefeuille baisse, le GAB accepte des dépôts plus petits. Le siège le recharge ou le transfère d’un autre site.', 20, 30, 560, '', '₣')}
+    ${bust('kone', 'wink', { x: 40, y: 190, h: 210 })}
+    ${B('Float transféré depuis Yopougon. C’est fait !', 260, 230, 300, 't-bl')}
+  `)}
+  ${P(678, 1256, 482, 400, 'bg-teal', `
+    ${gab('happy', { x: 220, y: 40, h: 330 })}
+    ${bust('mariam', 'happy', { x: 0, y: 160, h: 240, phone: true })}
+    <div class="title" style="left:30px;top:20px;font-size:70px;transform:rotate(-4deg)">FIN</div>
+  `)}
+  ${head(4, 'CHAPITRE 4', 'Des GAB toujours pleins')}
+`);
+
+render(pages);
+</script>
+</body>
+</html>
