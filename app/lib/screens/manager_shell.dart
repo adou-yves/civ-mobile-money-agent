@@ -10,7 +10,7 @@ import 'points_screen.dart';
 import 'settings_screen.dart';
 import 'staff_screen.dart';
 
-/// Head office: the network of points of sale, staff, platforms and security.
+/// Head office: the network of points of sale (or GAB sites), staff, platforms and security.
 class ManagerShell extends StatefulWidget {
   const ManagerShell({super.key, required this.session, required this.prefs});
   final Session session;
@@ -34,12 +34,13 @@ class _ManagerShellState extends State<ManagerShell> {
         DashboardScreen(key: ValueKey('d$_reload'), session: s, onOpenTab: (i) => setState(() => _tab = i)),
       ),
       (
-        'Points de vente',
-        Icons.storefront_outlined,
+        s.gabOnly ? 'Sites GAB' : 'Points de vente',
+        s.gabOnly ? Icons.place_outlined : Icons.storefront_outlined,
         PointsScreen(key: ValueKey('p$_reload'), session: s, prefs: widget.prefs),
       ),
       ('GAB', Icons.atm, AbmListScreen(key: ValueKey('a$_reload'), session: s)),
-      ('Équipe', Icons.group_outlined, StaffScreen(key: ValueKey('s$_reload'), session: s)),
+      // GAB-only edition: no agents to manage.
+      if (!s.gabOnly) ('Équipe', Icons.group_outlined, StaffScreen(key: ValueKey('s$_reload'), session: s)),
       ('Réglages', Icons.settings_outlined, SettingsScreen(key: ValueKey('r$_reload'), session: s)),
     ];
     final tab = _tab.clamp(0, tabs.length - 1);

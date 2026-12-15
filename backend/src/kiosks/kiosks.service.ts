@@ -74,6 +74,13 @@ export class KiosksService {
     @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
 
+  /** No cash drawer under the no-cash policy: no low-cash alert for it. */
+  private get lowThresholds() {
+    if (this.config.cashPolicy !== 'none') return this.config.lowFloat;
+    const { CASH: _cash, ...rest } = this.config.lowFloat;
+    return rest;
+  }
+
   async createKiosk(user: User, dto: CreateKioskDto, meta?: Meta) {
     assertRole(user, 'ADMIN');
     const existing = await this.store.listKiosks(user.companyId);
@@ -142,7 +149,7 @@ export class KiosksService {
     return {
       kiosk,
       balances,
-      alerts: lowFloatAlerts(all, this.config.lowFloat),
+      alerts: lowFloatAlerts(all, this.lowThresholds),
       /** Whether customers' notes go through the point's ABM right now. */
       machine: {
         serving: !!serving,

@@ -51,6 +51,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final wallets = sum((a) => a.startsWith('FLOAT_') && Platforms.byCode(a.substring(6))?.isAbm != true);
         final owed = sum((a) => a.startsWith('FLOAT_') && Platforms.byCode(a.substring(6))?.isAbm == true);
         final attention = alerts.length + machineAlerts.length;
+        final gab = widget.session.gabOnly;
+        final cashFree = widget.session.cashFree;
+        final serving = machines.where((m) => m['health'] == 'OK' || m['health'] == 'LOW_CASH').length;
+        final selfToday = machines.fold<int>(0, (a, m) => a + ((m['selfServiceToday'] as num?)?.toInt() ?? 0));
+        final site = gab ? 'site' : 'point';
 
         return RefreshIndicator(
           onRefresh: () async => setState(() => _data = _load()),
@@ -62,10 +67,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     HeroCard(
-                      label: 'Valeur du réseau · ${points.length} points de vente',
+                      label: 'Valeur du réseau · ${points.length} ${gab ? 'GAB' : 'points de vente'}',
                       amount: holdings.values.fold(0, (a, b) => a + b),
+                      footer: machines.isEmpty
+                          ? null
+                          : HeroTag(
+                              icon: Icons.atm,
+                              text:
+                                  '$serving GAB sur ${machines.length} en service'
+                                  '${cashFree ? ' · zéro espèces au guichet' : ''}',
+                              color: serving == machines.length ? Brand.mint : Brand.mango,
+                            ),
                       lines: [
-                        ('Espèces', holdings['CASH'] ?? 0),
+                        if (!cashFree || (holdings['CASH'] ?? 0) != 0) ('Espèces', holdings['CASH'] ?? 0),
                         ('Mobile money', wallets),
                         if (machines.isNotEmpty) ('Dans les GAB', sum((a) => a.startsWith('MACHINE_'))),
                         if (machines.isNotEmpty) ('Dû par la banque', owed),
@@ -77,6 +91,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         QuickAction(
                           icon: Icons.swap_horiz,
                           label: 'Transfert',
+                          color: Brand.lilac,
                           onTap: () => _push(
                             Scaffold(
                               appBar: AppBar(title: const Text('Transferts')),
@@ -85,14 +100,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ),
                         QuickAction(
-                          icon: Icons.storefront_outlined,
-                          label: 'Points',
+                          icon: gab ? Icons.place_outlined : Icons.storefront_outlined,
+                          label: gab ? 'Sites' : 'Points',
+                          color: Brand.sky,
                           onTap: () => widget.onOpenTab?.call(1),
                         ),
-                        QuickAction(icon: Icons.atm, label: 'GAB', onTap: () => widget.onOpenTab?.call(2)),
+                        QuickAction(
+                          icon: Icons.atm,
+                          label: 'GAB',
+                          color: Brand.accent,
+                          onTap: () => widget.onOpenTab?.call(2),
+                        ),
                         QuickAction(
                           icon: Icons.policy_outlined,
                           label: 'Journal',
+                          color: Brand.mango,
                           onTap: () => _push(AuditScreen(session: widget.session)),
                         ),
                       ],
@@ -105,20 +127,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           spacing: 12,
                           runSpacing: 12,
                           children: [
-                            _Kpi('Opérations', '${total['operations']}'),
-                            _Kpi('Dépôts', formatXof(total['cashIn'] as int)),
-                            _Kpi('Retraits', formatXof(total['cashOut'] as int)),
+                            _Kpi('Opérations', '${total['operations']}', Icons.bolt_rounded, Brand.lilac),
+                            _Kpi('Dépôts', formatXof(total['cashIn'] as int), Icons.south_west, Brand.accent),
+                            _Kpi('Retraits', formatXof(total['cashOut'] as int), Icons.north_east, Brand.coral),
                             if (machines.isNotEmpty) ...[
-                              _Kpi(
-                                'Dépôts et retraits via GAB',
-                                _share(
-                                  total['viaMachine'] as int? ?? 0,
-                                  (total['cashIn'] as int) + (total['cashOut'] as int),
+                              if (gab)
+                                _Kpi('Libre-service', formatXof(selfToday), Icons.person_outline, Brand.sky)
+                              else
+                                _Kpi(
+                                  'Via GAB',
+                                  _share(
+                                    total['viaMachine'] as int? ?? 0,
+                                    (total['cashIn'] as int) + (total['cashOut'] as int),
+                                  ),
+                                  Icons.atm,
+                                  Brand.sky,
                                 ),
+                              _Kpi(
+                                'Retraits carte GAB',
+                                formatXof(total['abmDispensed'] as int? ?? 0),
+                                Icons.credit_card,
+                                Brand.primaryLight,
                               ),
-                              _Kpi('Retraits carte GAB', formatXof(total['abmDispensed'] as int? ?? 0)),
                             ],
-                            _Kpi('Commissions estimées', formatXof(total['commission'] as int)),
+                            _Kpi(
+                              'Commissions estimées',
+                              formatXof(total['commission'] as int),
+                              Icons.savings_outlined,
+                              Brand.mango,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 10),
@@ -172,11 +209,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 : '${byOperator[p.code]?['operations'] ?? 0} opérations',
                             value: formatXof(holdings[p.isAbm ? p.machineAccount : p.floatAccount] ?? 0),
                           ),
-                        _Row(
-                          leading: const AccountAvatar(account: 'CASH'),
-                          title: 'Espèces (toutes caisses)',
-                          value: formatXof(holdings['CASH'] ?? 0),
-                        ),
+                        if (!cashFree || (holdings['CASH'] ?? 0) != 0)
+                          _Row(
+                            leading: const AccountAvatar(account: 'CASH'),
+                            title: 'Espèces (toutes caisses)',
+                            value: formatXof(holdings['CASH'] ?? 0),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -193,7 +231,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ),
                             ),
                             title: e.key,
-                            subtitle: '${e.value['points']} point(s) · ${e.value['operations']} opérations',
+                            subtitle: '${e.value['points']} $site(s) · ${e.value['operations']} opérations',
                             value: formatXof((e.value['cashIn'] as int) + (e.value['cashOut'] as int)),
                             valueLabel: 'volume',
                           ),
@@ -211,22 +249,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
 }
 
 class _Kpi extends StatelessWidget {
-  const _Kpi(this.label, this.value);
+  const _Kpi(this.label, this.value, this.icon, this.color);
   final String label;
   final String value;
+  final IconData icon;
+  final Color color;
   @override
   Widget build(BuildContext context) => Container(
-    width: 168,
+    width: 150,
     padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(color: Brand.background, borderRadius: BorderRadius.circular(14)),
+    decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(16)),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: Brand.muted, fontSize: 12.5)),
-        const SizedBox(height: 4),
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(color: color.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(9)),
+              child: Icon(icon, size: 15, color: color),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Brand.muted, fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(value, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+          child: Text(value, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
         ),
       ],
     ),

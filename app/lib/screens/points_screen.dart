@@ -42,7 +42,7 @@ class _PointsScreenState extends State<PointsScreen> {
           ? FloatingActionButton.extended(
               onPressed: _addPoint,
               icon: const Icon(Icons.add_business),
-              label: const Text('Nouveau point'),
+              label: Text(widget.session.gabOnly ? 'Nouveau site' : 'Nouveau point'),
             )
           : null,
       body: FutureBuilder(
@@ -69,7 +69,7 @@ class _PointsScreenState extends State<PointsScreen> {
               if (closed.isNotEmpty)
                 Constrained(
                   child: Section(
-                    title: 'Points fermés',
+                    title: widget.session.gabOnly ? 'Sites fermés' : 'Points fermés',
                     children: [
                       for (final k in closed)
                         ListTile(

@@ -9,13 +9,16 @@
   * { box-sizing: border-box; }
   body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:#2b3640; color:var(--ink); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
   .machine { width:100%; max-width:560px; background:#c9d1d8; border-radius:28px; padding:22px; box-shadow: inset 0 2px 0 #e4e9ed, 0 30px 60px rgba(0,0,0,.45); }
+  .brand::before { content:"KX"; background:#0f3d57; color:#2bd9a0; border-radius:8px; padding:3px 6px; margin-right:8px; font-size:12px; }
   .brand { display:flex; justify-content:space-between; align-items:center; margin:0 6px 14px; font-weight:800; letter-spacing:1px; color:#33414d; }
   .brand small { font-weight:600; letter-spacing:0; color:#5d6b77; }
-  .screen { background:linear-gradient(160deg,#0b3c4a,#0e5a6e 60%,#15768c); border-radius:16px; padding:22px; color:#fff; min-height:430px; display:flex; flex-direction:column; gap:12px; border:6px solid #1d262d; }
+  .screen { position:relative; overflow:hidden; background:radial-gradient(circle at 92% 8%, rgba(43,217,160,.28) 0 90px, transparent 91px), radial-gradient(circle at 6% 98%, rgba(255,176,32,.22) 0 70px, transparent 71px), linear-gradient(160deg,#0b2a3c,#12496a 60%,#1d7c8f); border-radius:16px; padding:22px; color:#fff; min-height:430px; display:flex; flex-direction:column; gap:12px; border:6px solid #1d262d; }
   h1 { margin:0; font-size:22px; } h2 { margin:0; font-size:17px; font-weight:600; opacity:.9; }
   p { margin:0; line-height:1.4; }
   .muted { opacity:.75; font-size:14px; }
-  button { font:inherit; border:0; border-radius:12px; padding:14px 16px; font-weight:700; cursor:pointer; background:#fff; color:var(--teal); }
+  button { font:inherit; border:0; border-radius:14px; padding:14px 16px; font-weight:700; cursor:pointer; background:#fff; color:#0f3d57; transition:transform .08s; }
+  button:active { transform:scale(.98); }
+  button.big span { display:inline-grid; place-items:center; width:28px; height:28px; border-radius:50%; background:#2bd9a0; color:#0b2a3c; }
   button.big { font-size:17px; text-align:left; display:flex; justify-content:space-between; align-items:center; }
   button.ghost { background:transparent; color:#fff; border:1px solid rgba(255,255,255,.5); }
   button:disabled { opacity:.5; cursor:default; }
@@ -40,10 +43,12 @@
 </head>
 <body>
 <div class="machine">
-  <div class="brand"><span>GAB · DÉMO</span>
+  <div class="brand"><span style="flex:1">Kiosque Express · GAB</span>
     <select id="machine" style="width:auto;font-size:13px;padding:6px 8px">
       <option value="GAB-PLA-0001">Plateau (en service)</option>
       <option value="GAB-COC-0001">Cocody (peu de cash)</option>
+      <option value="GAB-YOP-0001">Yopougon</option>
+      <option value="GAB-TRE-0001">Treichville</option>
       <option value="GAB-ADJ-0001">Adjamé (en panne)</option>
     </select>
   </div>
@@ -62,6 +67,9 @@ const screen = $('screen');
 const fmt = (n) => new Intl.NumberFormat('fr-FR').format(n).replace(/ | /g, ' ') + ' F CFA';
 const serial = () => $('machine').value;
 let poll;
+// Edition and limits from the server: GAB-only edition = no agent codes, ID read at the machine.
+let CFG = { edition: 'agents', selfMax: 99999, selfMaxNoId: 99999, selfIdAtMachine: false };
+const ID_TYPES = { CNI: 'CNI', PASSPORT: 'Passeport', CONSULAR_CARD: 'Carte consulaire' };
 
 async function sign(key, text) {
   const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -89,6 +97,8 @@ function french(d, status) {
   const m = Array.isArray(d.message) ? d.message.join(', ') : `${d.message ?? ''}`;
   if (status === 429) return 'Trop de codes erronés : réessayez dans quelques minutes.';
   if (d.code === 'SEE_AGENT') return `Au-delà de ${fmt(d.limit)}, adressez-vous à l’agent : il vous servira avec ce GAB.`;
+  if (d.code === 'ID_REQUIRED') return `À partir de ${fmt(d.from)}, présentez votre pièce d’identité au lecteur du GAB.`;
+  if (d.code === 'ABOVE_LIMIT') return `Plafond de ce GAB : ${fmt(d.limit)} par opération.`;
   if (d.code === 'WRONG_OTP') return 'Code SMS erroné. Vérifiez le SMS et réessayez.';
   if (m.startsWith('unknown or expired code')) return 'Code inconnu ou expiré.';
   if (m.startsWith('no ABM can serve')) return 'Ce GAB ne peut pas servir de client pour le moment.';
@@ -105,11 +115,14 @@ function view(html) { clearInterval(poll); screen.innerHTML = html; }
 const err = (e) => `<p class="err">${e.message}</p>`;
 
 function home(msg = '') {
+  const gab = CFG.edition === 'gab';
   view(`<h1>Bienvenue</h1><h2>Que souhaitez-vous faire ?</h2>${msg}
-    <button class="big" onclick="codeScreen()">J’ai un code agent <span>›</span></button>
+    ${gab ? '' : '<button class="big" onclick="codeScreen()">J’ai un code agent <span>›</span></button>'}
     <button class="big" onclick="selfScreen('DEPOSIT')">Dépôt mobile money <span>›</span></button>
     <button class="big" onclick="selfScreen('WITHDRAWAL')">Retrait mobile money <span>›</span></button>
-    <p class="muted">Sans agent : jusqu’à 99 999 F CFA. Au-delà, l’agent vous sert avec ce GAB.</p>`);
+    <p class="muted">${CFG.selfIdAtMachine
+      ? `Sans pièce : jusqu’à ${fmt(CFG.selfMaxNoId)}. Avec votre pièce d’identité lue par le GAB : jusqu’à ${fmt(CFG.selfMax)}.`
+      : `Sans agent : jusqu’à ${fmt(CFG.selfMax)}. Au-delà, l’agent vous sert avec ce GAB.`}</p>`);
 }
 
 // ----- Agent's code -----
@@ -174,9 +187,13 @@ function selfScreen(kind, e, keep = {}) {
     <p class="muted">Sur un vrai GAB, le lecteur scanne le QR de votre application ; ici, collez son contenu.</p>
     ${deposit ? '' : `<h2>Montant</h2><input id="amount" inputmode="numeric" placeholder="20 000" value="${keep.amount ?? ''}">
       <h2>Paiement</h2><div class="chips">${METHODS[op].map((m, i) => `<button class="chip ${(keep.method ?? METHODS[op][0]) === m ? 'on' : ''}" onclick="window.method('${m}')">${METHOD_LABEL[m]}</button>`).join('')}</div>`}
+    ${CFG.selfIdAtMachine ? `<h2>Pièce d’identité <span class="muted">(dès ${fmt(CFG.kycIdFrom ?? 100000)})</span></h2>
+      <div class="row"><select id="idType" style="width:auto">${Object.entries(ID_TYPES).map(([c, n]) => `<option value="${c}" ${keep.idType === c ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <input id="idNumber" placeholder="N° lu par le lecteur (démo : saisissez-le)" value="${keep.idNumber ?? ''}"></div>` : ''}
     ${e ? err(e) : ''}
     <div class="row"><button class="ghost" onclick="home()">Annuler</button><button onclick="window.go()">Continuer</button></div>`);
-  const state = () => ({ operator: op, who: $('who').value, amount: $('amount')?.value, method: keep.method });
+  const state = () => ({ operator: op, who: $('who').value, amount: $('amount')?.value, method: keep.method,
+    idType: $('idType')?.value, idNumber: $('idNumber')?.value?.trim() });
   window.pick = (c) => selfScreen(kind, null, { ...state(), operator: c, method: undefined });
   window.method = (m) => selfScreen(kind, null, { ...state(), method: m });
   window.go = async () => {
@@ -187,6 +204,7 @@ function selfScreen(kind, e, keep = {}) {
       const r = await call('self/start', {
         kind, operator: op, ...id,
         ...(deposit ? {} : { amount: Number(String(s.amount).replace(/\D/g, '')), payMethod: s.method ?? METHODS[op][0] }),
+        ...(s.idNumber ? { customer: { idType: s.idType, idNumber: s.idNumber } } : {}),
       });
       deposit ? insertNotes(r, r.amount, 'self') : waitPayment(r);
     } catch (err2) { selfScreen(kind, err2, s); }
@@ -212,7 +230,10 @@ function waitPayment(r, e) {
   if (p.method !== 'OTP') poll = setInterval(async () => { try { next(await call(`self/${r.id}/status`)); } catch {} }, 2000);
 }
 $('machine').onchange = () => home();
-home();
+fetch('/v1/config').then((r) => r.json()).then((c) => { CFG = c; }).catch(() => {}).finally(() => {
+  if (CFG.edition === 'gab') document.title = 'GAB · Kiosque Express (100 % GAB)';
+  home();
+});
 </script>
 </body>
 </html>

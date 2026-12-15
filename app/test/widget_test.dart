@@ -3,6 +3,7 @@ import 'package:civmm_agent/models.dart';
 import 'package:civmm_agent/offline_queue.dart';
 import 'package:civmm_agent/ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeApi implements SyncApi {
@@ -124,5 +125,28 @@ void main() {
     expect(phoneFromQr('momo://pay?to=%2B2250102030405'), '0102030405');
     expect(phoneFromQr('{"msisdn":"05 05 05 05 05"}'), '0505050505');
     expect(phoneFromQr('https://pay.wave.com/m/M_abc'), isNull);
+  });
+
+  testWidgets('a cash-free agent sees the nearest working GABs', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: const Scaffold(
+          body: GabAlternatives(
+            alternatives: [
+              {'name': 'Plateau Cité Administrative', 'commune': 'Plateau', 'km': 4.8},
+              {'name': 'Cocody Riviera 2', 'commune': 'Cocody', 'km': 5.4},
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Plateau Cité Administrative'), findsOneWidget);
+    expect(find.text('Plateau · 4,8 km'), findsOneWidget);
+    expect(find.text('En service'), findsNWidgets(2));
+    expect(
+      ApiException(422, '{"message":"agents do not handle cash: send the customer to a working GAB"}').message,
+      'Pas d’espèces au guichet : orientez le client vers un GAB en service',
+    );
   });
 }

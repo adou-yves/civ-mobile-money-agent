@@ -41,6 +41,13 @@ export class NetworkService {
     @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
 
+  /** No cash drawer under the no-cash policy: no low-cash alert for it. */
+  private get lowThresholds() {
+    if (this.config.cashPolicy !== 'none') return this.config.lowFloat;
+    const { CASH: _cash, ...rest } = this.config.lowFloat;
+    return rest;
+  }
+
   /**
    * One screen for head office: every point of sale with its balances, alerts
    * and the day's activity, plus totals for the network, per platform and per region.
@@ -94,7 +101,7 @@ export class NetworkService {
         balances: Object.fromEntries(
           accounts.map((a) => [a, balances[a] ?? 0]),
         ),
-        alerts: lowFloatAlerts(balances, this.config.lowFloat),
+        alerts: lowFloatAlerts(balances, this.lowThresholds),
         day: dayTotals,
         lastOperationAt:
           ops

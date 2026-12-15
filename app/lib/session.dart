@@ -43,6 +43,23 @@ class Session extends ChangeNotifier {
   /// Shown on the sign-in screen after an automatic sign-out.
   String? notice;
 
+  /// From the server: edition, cash policy, self-service limits.
+  Map<String, dynamic> config = {};
+
+  /// GAB-only edition: head office and machines, no agents.
+  bool get gabOnly => config['edition'] == 'gab';
+
+  /// Agents never handle cash (the default): customers' notes go through a GAB.
+  bool get cashFree => config['cashPolicy'] == null || config['cashPolicy'] == 'none';
+
+  /// Reads the server's settings; keeps the last ones if offline.
+  Future<void> loadConfig() async {
+    try {
+      config = await api.config();
+      notifyListeners();
+    } catch (_) {}
+  }
+
   bool get signedIn => user != null;
   String get role => user?['role'] as String? ?? '';
   bool get isAdmin => role == 'ADMIN';
@@ -85,6 +102,7 @@ class Session extends ChangeNotifier {
   Future<void> refreshKiosks() => _loadMe();
 
   Future<void> _loadMe() async {
+    if (config.isEmpty) await loadConfig();
     final me = await api.me();
     user = (me['user'] as Map).cast<String, dynamic>();
     company = (me['company'] as Map).cast<String, dynamic>();

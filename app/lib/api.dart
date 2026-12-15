@@ -37,6 +37,14 @@ class ApiException implements Exception {
       'this ABM is connected: its withdrawals are recorded automatically' =>
         'Ce GAB est connecté : ses retraits sont enregistrés automatiquement',
       _ when raw.endsWith('is already registered') => 'Ce numéro de série est déjà enregistré',
+      "agents do not handle cash: give the customer a code for this point's GAB" =>
+        'Pas d’espèces au guichet : donnez au client un code pour le GAB du point',
+      'agents do not handle cash: send the customer to a working GAB' =>
+        'Pas d’espèces au guichet : orientez le client vers un GAB en service',
+      'nobody at the point handles cash: head office replenishes and collects the GAB' =>
+        'Le GAB est approvisionné et vidé par le siège (convoyeur de fonds)',
+      'this company serves customers at the GABs only (self-service)' =>
+        'Les clients sont servis seuls au GAB dans cette édition',
       'the ABM at this point serves this operation: give the customer a code' =>
         'Le GAB du point sert cette opération : donnez un code au client',
       'no ABM can serve customers at this point right now' => 'Le GAB ne peut pas servir le client pour le moment',
@@ -104,6 +112,9 @@ class Api implements SyncApi {
       (await _post('/auth/login', {'phone': phone, 'pin': pin}) as Map).cast<String, dynamic>();
 
   Future<void> logout() => _post('/auth/logout', {});
+
+  /// Edition (agents + GAB, or GAB only), cash policy and self-service limits. Public.
+  Future<Map<String, dynamic>> config() async => (await _get('/config') as Map).cast<String, dynamic>();
 
   Future<Map<String, dynamic>> changePin(String currentPin, String newPin) async =>
       (await _post('/auth/change-pin', {'currentPin': currentPin, 'newPin': newPin}) as Map).cast<String, dynamic>();

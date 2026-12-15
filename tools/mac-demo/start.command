@@ -18,7 +18,10 @@ if lsof -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   read -r -p "Press Enter to close." _; exit 1
 fi
 
-export DEMO_SEED=true            # fictional company, 5 points in Abidjan, 3 ABMs
+# Edition baked in by build-kit.sh: agents (points with agents, one GAB each, no cash at the
+# counter) or gab (the company operates only through GABs; head office and machines only).
+export EDITION="${EDITION:-agents}"
+export DEMO_SEED=true            # fictional company, 5 sites in Abidjan, one GAB each
 export WEB_DIR="$PWD/web"        # the app, served by the same local server
 export PORT
 export ABM_SIM_SECONDS=8         # simulated machines report every 8 s
@@ -39,5 +42,9 @@ open "http://localhost:$PORT/gab.html" 2>/dev/null
 echo
 echo "App:        http://localhost:$PORT/"
 echo "GAB screen: http://localhost:$PORT/gab.html"
-echo "PIN for every demo account: 582417 (agent Plateau 0700000101, head office 0700000001)"
+if [ "$EDITION" = gab ]; then
+  echo "Edition: GAB only. Head office 0700000001, PIN 582417. Customers use the GAB screen alone."
+else
+  echo "Edition: agents + GAB, no cash at the counter. PIN 582417 (agent Plateau 0700000101, head office 0700000001)"
+fi
 wait $SERVER

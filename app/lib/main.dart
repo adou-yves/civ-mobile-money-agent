@@ -20,6 +20,7 @@ Future<void> main() async {
   await initializeDateFormatting('fr');
   final prefs = await SharedPreferences.getInstance();
   final session = Session(Api(baseUrl: apiUrl), SecureTokenStore());
+  await session.loadConfig();
   await session.restore();
   runApp(KiosqueApp(session: session, prefs: prefs));
 }

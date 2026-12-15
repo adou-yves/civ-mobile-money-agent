@@ -11,8 +11,19 @@ const idRequiredFromXof = int.fromEnvironment('KYC_ID_REQUIRED_FROM_XOF', defaul
 
 /// Records one operation in three taps: platform, type, amount.
 class RecordScreen extends StatefulWidget {
-  const RecordScreen({super.key, required this.state, this.isAdmin = false, this.type, this.platform});
+  const RecordScreen({
+    super.key,
+    required this.state,
+    this.isAdmin = false,
+    this.cashFree = false,
+    this.type,
+    this.platform,
+  });
   final KioskState state;
+
+  /// Nobody at the point handles cash: no counter deposit or withdrawal, no
+  /// float bought with cash, no loading the machine from a drawer.
+  final bool cashFree;
 
   /// Preselected by the home screen's shortcuts (Dépôt, Retrait, GAB).
   final OperationType? type;
@@ -43,12 +54,24 @@ class _RecordScreenState extends State<RecordScreen> {
     if (p == null) return [OperationType.capitalDeposit, OperationType.capitalWithdrawal];
     return [
       // A connected ABM reports its withdrawals by itself.
-      ...p.agentTypes.where((t) => t != OperationType.abmDispensed || !widget.state.isConnected(p.code)),
+      ...p.agentTypes.where(
+        (t) =>
+            (t != OperationType.abmDispensed || !widget.state.isConnected(p.code)) &&
+            !(widget.cashFree && _cashTypes.contains(t)),
+      ),
       // Head office (or its cash-in-transit company) loads and collects the machine.
       if (widget.isAdmin && p.isAbm) ...[OperationType.abmReplenish, OperationType.abmCollect],
       if (widget.isAdmin) ...[OperationType.capitalDeposit, OperationType.capitalWithdrawal],
     ];
   }
+
+  static const _cashTypes = {
+    OperationType.cashIn,
+    OperationType.cashOut,
+    OperationType.floatPurchase,
+    OperationType.abmLoad,
+    OperationType.abmUnload,
+  };
 
   int get _amountValue => parseAmount(_amount.text);
 
