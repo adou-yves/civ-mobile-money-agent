@@ -24,6 +24,7 @@ import { AbmService } from '../abm/abm.service.js';
 import { AbmStore } from '../abm/abm-store.js';
 import { balanceOf } from '../domain/ledger.js';
 import { machineAccount } from '../domain/types.js';
+import { envNumber } from '../env.js';
 
 /** Everyone in the demo signs in with this PIN (6 digits, passes the PIN rules). */
 export const DEMO_PIN = '582417';
@@ -153,7 +154,7 @@ export class DemoSeeder implements OnApplicationBootstrap {
       if (process.env.ABM_SIMULATOR !== 'false')
         this.simulator.start(
           company.id,
-          Number(process.env.ABM_SIM_SECONDS ?? 20) * 1000,
+          envNumber('ABM_SIM_SECONDS', 20, { min: 1, max: 3600 }) * 1000,
         );
       return;
     }

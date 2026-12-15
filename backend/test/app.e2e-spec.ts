@@ -1175,6 +1175,19 @@ describe('Kiosk network API (e2e)', () => {
         (k: { code: string }) => k.code === 'GAB-PLA-01',
       );
       expect(site.name).toBe('GAB Plateau Cité Administrative');
+      // Head office cannot create an agent account in this edition.
+      const noAgent = await request(server)
+        .post('/v1/users')
+        .set('authorization', admin.auth)
+        .send({
+          name: 'Agent Test',
+          phone: '0700000999',
+          pin: '730518',
+          role: 'AGENT',
+          kioskIds: [site.id],
+        })
+        .expect(422);
+      expect(noAgent.body.code).toBe('NO_AGENTS');
       // Agent codes do not exist here.
       await request(server)
         .post(`/v1/kiosks/${site.id}/machine-orders`)

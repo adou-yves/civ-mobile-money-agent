@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { envNumber } from '../env.js';
 
 export interface TokenClaims {
   /** Server-side session id: revoking the session kills the token at once. */
@@ -19,9 +20,10 @@ function loadSecret(): string {
 }
 
 const secret = loadSecret();
-export const TOKEN_TTL_SECONDS = Number(
-  process.env.AUTH_TTL_SECONDS ?? 12 * 3600,
-);
+export const TOKEN_TTL_SECONDS = envNumber('AUTH_TTL_SECONDS', 12 * 3600, {
+  min: 300,
+  max: 24 * 3600,
+});
 
 const sign = (data: string) =>
   createHmac('sha256', secret).update(data).digest('base64url');

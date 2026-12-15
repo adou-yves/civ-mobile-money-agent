@@ -10,13 +10,26 @@ import type { Session, User } from '../store/ledger-store.js';
 import { AuditService } from './audit.service.js';
 import { DUMMY_PIN_HASH, hashPin, pinWeakness, verifyPin } from './password.js';
 import { issueToken, verifyToken } from './token.js';
+import { envNumber } from '../env.js';
 
-export const MAX_FAILED_ATTEMPTS = Number(process.env.AUTH_MAX_FAILED ?? 5);
-export const LOCK_MINUTES = Number(process.env.AUTH_LOCK_MINUTES ?? 15);
+export const MAX_FAILED_ATTEMPTS = envNumber('AUTH_MAX_FAILED', 5, {
+  min: 3,
+  max: 10,
+});
+export const LOCK_MINUTES = envNumber('AUTH_LOCK_MINUTES', 15, {
+  min: 5,
+  max: 1440,
+});
 /** A session unused for this long is closed; the app also signs out on its own. */
-export const IDLE_MINUTES = Number(process.env.AUTH_IDLE_MINUTES ?? 30);
+export const IDLE_MINUTES = envNumber('AUTH_IDLE_MINUTES', 30, {
+  min: 5,
+  max: 120,
+});
 const IP_WINDOW_MS = 5 * 60_000;
-const IP_MAX_ATTEMPTS = Number(process.env.AUTH_IP_MAX_ATTEMPTS ?? 20);
+const IP_MAX_ATTEMPTS = envNumber('AUTH_IP_MAX_ATTEMPTS', 20, {
+  min: 5,
+  max: 200,
+});
 
 export function publicUser(u: User) {
   const { pinHash: _p, failedAttempts: _f, ...rest } = u;

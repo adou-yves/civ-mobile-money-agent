@@ -34,6 +34,7 @@ import {
 } from './abm-signature.js';
 import { AbmStore } from './abm-store.js';
 import type { AbmCommandType, AbmDevice } from './abm-store.js';
+import { envNumber } from '../env.js';
 
 export interface RegisterAbmDto {
   kioskId: string;
@@ -55,7 +56,7 @@ export const DEVICE_ACTOR = 'device:';
 export class AbmService {
   private readonly replay = new ReplayGuard();
   readonly offlineAfterMs =
-    Number(process.env.ABM_OFFLINE_SECONDS ?? 180) * 1000;
+    envNumber('ABM_OFFLINE_SECONDS', 180, { min: 30, max: 3600 }) * 1000;
 
   constructor(
     private readonly abm: AbmStore,
@@ -418,7 +419,7 @@ export class AbmService {
   lowCashFor(platformCode: string) {
     return (
       this.config.lowFloat[machineAccount(platformCode)] ??
-      Number(process.env.ABM_LOW_CASH_XOF ?? 500_000)
+      envNumber('ABM_LOW_CASH_XOF', 500_000, { min: 0, max: 100_000_000 })
     );
   }
 

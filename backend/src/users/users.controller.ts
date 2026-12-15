@@ -4,6 +4,8 @@ import {
   Controller,
   Get,
   HttpCode,
+  Inject,
+  UnprocessableEntityException,
   NotFoundException,
   Param,
   Patch,
@@ -16,6 +18,8 @@ import type { RequestMeta } from '../auth/audit.service.js';
 import { CurrentUser, RequestInfo } from '../auth/auth.guard.js';
 import { publicUser } from '../auth/auth.service.js';
 import { hashPin, pinWeakness } from '../auth/password.js';
+import { BUSINESS_CONFIG } from '../config.js';
+import type { BusinessConfig } from '../config.js';
 import { LedgerStore, ROLES } from '../store/ledger-store.js';
 import type { User } from '../store/ledger-store.js';
 
@@ -43,7 +47,17 @@ export class UsersController {
   constructor(
     private readonly store: LedgerStore,
     private readonly audit: AuditService,
+    @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
+
+  /** The GAB-only edition has no points with agents: head office staff only. */
+  private assertRoleAllowed(role?: string) {
+    if (role === 'AGENT' && this.config.edition === 'gab')
+      throw new UnprocessableEntityException({
+        code: 'NO_AGENTS',
+        message: 'this company operates through GABs only: no agent accounts',
+      });
+  }
 
   @Get()
   async list(@CurrentUser() user: User) {
@@ -58,6 +72,7 @@ export class UsersController {
     @RequestInfo() meta: RequestMeta,
   ) {
     assertRole(user, 'ADMIN');
+    this.assertRoleAllowed(dto.role);
     if (await this.store.findUserByPhone(dto.phone)) {
       throw new ConflictException(
         'a user with this phone number already exists',
@@ -94,6 +109,7 @@ export class UsersController {
   ) {
     assertRole(user, 'ADMIN');
     const target = await this.target(user, id);
+    this.assertRoleAllowed(dto.role);
     if (
       target.id === user.id &&
       (dto.active === false || dto.role === 'AGENT')

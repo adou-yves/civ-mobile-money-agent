@@ -13,6 +13,7 @@ import { AuthGuard } from '../auth/auth.guard.js';
 import { AuthService } from '../auth/auth.service.js';
 import { PlatformsController } from '../platforms/platforms.controller.js';
 import { BUSINESS_CONFIG, loadBusinessConfig } from '../config.js';
+import { envChoice } from '../env.js';
 import { ConfigController } from '../config.controller.js';
 import { DemoSeeder } from '../demo/seed.js';
 import { NetworkController } from '../network/network.controller.js';
@@ -51,7 +52,15 @@ import { KiosksService } from './kiosks.service.js';
     { provide: LedgerStore, useClass: InMemoryLedgerStore },
     { provide: BUSINESS_CONFIG, useFactory: loadBusinessConfig },
     // Demo: simulated operators. Production: one adapter per operator or aggregator.
-    { provide: WalletGateway, useClass: SimulatedWalletGateway },
+    // Only the simulator exists until the operator APIs (Orange, MTN, Moov, Wave)
+    // are contracted; WALLET_GATEWAY names the implementation to use.
+    {
+      provide: WalletGateway,
+      useFactory: () => {
+        envChoice('WALLET_GATEWAY', ['simulated'], 'simulated');
+        return new SimulatedWalletGateway();
+      },
+    },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
 })

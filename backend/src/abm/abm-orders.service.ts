@@ -36,6 +36,7 @@ import {
 import { AbmStore } from './abm-store.js';
 import type { AbmDevice, AbmOrder, OrderKind } from './abm-store.js';
 import { AbmService, DEVICE_ACTOR } from './abm.service.js';
+import { envBool, envNumber } from '../env.js';
 
 export interface CreateOrderDto {
   clientId: string;
@@ -90,9 +91,9 @@ const OPEN = ['AWAITING_PAYMENT', 'WAITING', 'AT_MACHINE'];
  */
 @Injectable()
 export class AbmOrdersService {
-  readonly codeMinutes = Number(process.env.ABM_CODE_MINUTES ?? 15);
+  readonly codeMinutes = envNumber('ABM_CODE_MINUTES', 15, { min: 2, max: 60 });
   /** Deposits go to the customer's wallet automatically (WALLET_AUTO_PAYOUT=false: the agent sends them). */
-  readonly autoPayout = process.env.WALLET_AUTO_PAYOUT !== 'false';
+  readonly autoPayout = envBool('WALLET_AUTO_PAYOUT', true);
   private badCodes = new Map<string, number[]>();
 
   constructor(
@@ -111,12 +112,7 @@ export class AbmOrdersService {
    * the threshold.
    */
   get selfMax() {
-    return Number(
-      process.env.ABM_SELF_MAX_XOF ??
-        (this.config.selfIdAtMachine
-          ? 1_000_000
-          : this.config.kyc.idRequiredFromXof - 1),
-    );
+    return this.config.selfMaxXof;
   }
 
   /** Most a customer may do alone without showing an ID. */

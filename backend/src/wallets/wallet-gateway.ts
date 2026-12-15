@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
+import { envNumber } from '../env.js';
 
 /**
  * How a customer pays e-money to the company (withdrawal at a machine):
@@ -88,7 +89,7 @@ export class SimulatedWalletGateway extends WalletGateway {
   private readonly payouts = new Map<string, Payout>();
   private readonly tries = new Map<string, number>();
   readonly approveMs =
-    Number(process.env.WALLET_SIM_APPROVE_SECONDS ?? 8) * 1000;
+    envNumber('WALLET_SIM_APPROVE_SECONDS', 8, { min: 0, max: 600 }) * 1000;
 
   methods(operator: string) {
     return METHODS_BY_OPERATOR[operator] ?? ['PROMPT'];

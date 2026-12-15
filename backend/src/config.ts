@@ -1,6 +1,7 @@
 import { CommissionGrid } from './domain/commission.js';
 import { LowFloatThresholds } from './domain/float-alerts.js';
 import { KycPolicy } from './domain/kyc.js';
+import { ConfigError, envBool, envChoice, envNumber } from './env.js';
 
 /**
  * Business settings. The values here are PLACEHOLDERS for development only:
@@ -35,6 +36,8 @@ export interface BusinessConfig {
   edition: Edition;
   /** Customers may show their ID at the machine (scan) to go above the ID threshold alone. */
   selfIdAtMachine: boolean;
+  /** Largest operation a customer may do alone at a GAB (with an ID when above the threshold). */
+  selfMaxXof: number;
 }
 
 export const CASH_POLICIES = ['none', 'fallback', 'allowed'] as const;
@@ -43,34 +46,63 @@ export type Edition = 'agents' | 'gab';
 
 const json = <T>(name: string, fallback: T): T => {
   const raw = process.env[name];
-  return raw ? (JSON.parse(raw) as T) : fallback;
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new ConfigError(`${name} refused: not valid JSON`);
+  }
 };
 
 export const BUSINESS_CONFIG = Symbol('BUSINESS_CONFIG');
 
+export const EDITIONS = ['agents', 'gab'] as const;
+
 export function loadBusinessConfig(): BusinessConfig {
-  const edition: Edition = process.env.EDITION === 'gab' ? 'gab' : 'agents';
-  const raw = process.env.COUNTER_CASH ?? 'none';
-  const cashPolicy: CashPolicy =
-    edition === 'gab'
-      ? 'none'
-      : (CASH_POLICIES as readonly string[]).includes(raw)
-        ? (raw as CashPolicy)
-        : 'none';
+  const edition = envChoice<Edition>('EDITION', EDITIONS, 'agents');
+  const requested = envChoice<CashPolicy>(
+    'COUNTER_CASH',
+    CASH_POLICIES,
+    'none',
+  );
+  if (edition === 'gab' && requested !== 'none')
+    throw new ConfigError(
+      `COUNTER_CASH=${requested} refused: the GAB-only edition has no counter, so no counter cash`,
+    );
+  const cashPolicy: CashPolicy = requested;
+  const kyc = json<KycPolicy>('KYC_POLICY_JSON', {
+    idRequiredFromXof: envNumber('KYC_ID_REQUIRED_FROM_XOF', 100_000, {
+      min: 1_000,
+      max: 10_000_000,
+    }),
+    appliesTo: ['CASH_IN', 'CASH_OUT'],
+  });
+  if (
+    !Number.isInteger(kyc.idRequiredFromXof) ||
+    kyc.idRequiredFromXof < 1_000 ||
+    !Array.isArray(kyc.appliesTo)
+  )
+    throw new ConfigError(
+      'KYC_POLICY_JSON refused: idRequiredFromXof must be a whole amount of at least 1 000 F',
+    );
+  const selfIdAtMachine = envBool('ABM_SELF_ID', edition === 'gab');
+  const selfMaxXof = envNumber(
+    'ABM_SELF_MAX_XOF',
+    selfIdAtMachine ? 1_000_000 : kyc.idRequiredFromXof - 1,
+    { min: 1_000, max: 10_000_000 },
+  );
+  if (!selfIdAtMachine && selfMaxXof >= kyc.idRequiredFromXof)
+    throw new ConfigError(
+      `ABM_SELF_MAX_XOF=${selfMaxXof} refused: without an ID check at the GAB (ABM_SELF_ID=true), self-service must stay below the ID threshold (${kyc.idRequiredFromXof} F)`,
+    );
   return {
     commissions: json<CommissionGrid>('COMMISSION_GRID_JSON', {}),
-    kyc: json<KycPolicy>('KYC_POLICY_JSON', {
-      idRequiredFromXof: Number(
-        process.env.KYC_ID_REQUIRED_FROM_XOF ?? 100_000,
-      ),
-      appliesTo: ['CASH_IN', 'CASH_OUT'],
-    }),
+    kyc,
     lowFloat: json<LowFloatThresholds>('LOW_FLOAT_JSON', {}),
     machineFirst: cashPolicy !== 'allowed',
     cashPolicy,
     edition,
-    selfIdAtMachine:
-      (process.env.ABM_SELF_ID ?? (edition === 'gab' ? 'true' : 'false')) ===
-      'true',
+    selfIdAtMachine,
+    selfMaxXof,
   };
 }

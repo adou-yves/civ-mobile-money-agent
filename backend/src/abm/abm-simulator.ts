@@ -8,6 +8,7 @@ import { AbmService } from './abm.service.js';
 import { AbmStore } from './abm-store.js';
 import type { AbmDevice, AbmOrder } from './abm-store.js';
 import { AbmOrdersService } from './abm-orders.service.js';
+import { envNumber } from '../env.js';
 
 /**
  * Splits a cash amount into 10 000, 5 000 and 1 000 F notes, about 60 % in
@@ -59,7 +60,7 @@ export class AbmSimulator implements OnApplicationShutdown {
 
   /** Seconds a demo customer takes to walk from the counter to the machine. */
   readonly customerDelayMs =
-    Number(process.env.ABM_SIM_CUSTOMER_SECONDS ?? 10) * 1000;
+    envNumber('ABM_SIM_CUSTOMER_SECONDS', 10, { min: 0, max: 600 }) * 1000;
 
   private rand() {
     this.seed = (this.seed * 1_103_515_245 + 12_345) % 2 ** 31;

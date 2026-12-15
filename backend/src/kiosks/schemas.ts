@@ -35,7 +35,14 @@ export const operationSchema = z.object({
       idType: z
         .enum(['CNI', 'PASSPORT', 'ATTESTATION', 'CONSULAR_CARD', 'OTHER'])
         .optional(),
-      idNumber: z.string().max(40).optional(),
+      idNumber: z
+        .string()
+        .trim()
+        .regex(
+          /^[A-Za-z0-9][A-Za-z0-9 /-]{2,39}$/,
+          'ID number: letters, digits, space, / or -',
+        )
+        .optional(),
     })
     .optional(),
   occurredAt: z.iso.datetime({ offset: true }),
