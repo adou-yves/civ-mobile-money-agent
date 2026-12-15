@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,9 +16,21 @@ import 'ui.dart';
 const apiSetting = String.fromEnvironment('API_URL', defaultValue: 'http://localhost:3000');
 String get apiUrl => apiSetting == 'same-origin' ? Uri.base.origin : apiSetting;
 
+/// A release build must talk to the API over HTTPS: PINs and balances never travel in clear.
+/// Plain http is accepted only for this computer (localhost), as in the demo kit.
+String? apiUrlProblem(String url, {required bool release}) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !uri.hasScheme || uri.host.isEmpty) return 'API_URL invalide : $url';
+  if (!release || uri.scheme == 'https') return null;
+  if (uri.scheme == 'http' && const ['localhost', '127.0.0.1'].contains(uri.host)) return null;
+  return 'API_URL doit être en https:// dans une version de production ($url).';
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('fr');
+  final problem = apiUrlProblem(apiUrl, release: kReleaseMode);
+  if (problem != null) throw StateError(problem);
   final prefs = await SharedPreferences.getInstance();
   final session = Session(Api(baseUrl: apiUrl), SecureTokenStore());
   await session.loadConfig();

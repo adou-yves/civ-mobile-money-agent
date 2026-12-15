@@ -1,4 +1,5 @@
 import 'package:civmm_agent/api.dart';
+import 'package:civmm_agent/main.dart' show apiUrlProblem;
 import 'package:civmm_agent/models.dart';
 import 'package:civmm_agent/offline_queue.dart';
 import 'package:civmm_agent/ui.dart';
@@ -36,6 +37,14 @@ Operation op(String id, {OperationType type = OperationType.cashIn, int amount =
 );
 
 void main() {
+  test('release builds refuse an API without HTTPS, except on this computer', () {
+    expect(apiUrlProblem('https://api.kiosque.ci', release: true), isNull);
+    expect(apiUrlProblem('http://localhost:3000', release: true), isNull);
+    expect(apiUrlProblem('http://api.kiosque.ci', release: true), isNotNull);
+    expect(apiUrlProblem('http://192.168.1.20:3000', release: false), isNull);
+    expect(apiUrlProblem('nonsense', release: false), isNotNull);
+  });
+
   late OfflineQueue queue;
 
   setUp(() async {
