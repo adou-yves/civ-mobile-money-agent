@@ -1,0 +1,7 @@
+{
+  "name": "demo-screenshots",
+  "private": true,
+  "type": "module",
+  "description": "Drives the Flutter web build against a DEMO_SEED backend and saves screenshots",
+  "dependencies": { "playwright-core": "^1.57.0" }
+}

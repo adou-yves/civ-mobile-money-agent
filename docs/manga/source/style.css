@@ -1,0 +1,59 @@
+
+@font-face { font-family: Bangers; src: url(fonts/bangers.woff2); }
+@font-face { font-family: Comic; src: url(fonts/comic400.woff2); font-weight: 400; }
+@font-face { font-family: Comic; src: url(fonts/comic700.woff2); font-weight: 700; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #888; }
+.page { width: 1200px; height: 1700px; background: #fff; position: relative; margin: 0 0 40px; overflow: hidden; }
+.panel { position: absolute; border: 6px solid #111; background: #fff; overflow: hidden; }
+.bg-speed { background: repeating-conic-gradient(from 0deg at var(--cx,50%) var(--cy,50%), #fff 0deg 3deg, #2bd9a0 3deg 4deg, #fff 4deg 7deg); }
+.bg-speed::before { content:''; position:absolute; inset:0; background: radial-gradient(circle at var(--cx,50%) var(--cy,50%), #fff 0 32%, transparent 60%); }
+.bg-tone { background-color:#f3fbf8; background-image: radial-gradient(#9fdcc8 1.5px, transparent 1.8px); background-size: 10px 10px; }
+.bg-warm { background-color:#fff7e8; background-image: radial-gradient(#ffd27a 1.6px, transparent 1.9px); background-size: 11px 11px; }
+.bg-sky { background: linear-gradient(180deg, #e8f4ff, #fff 70%); }
+.bg-sunset { background: linear-gradient(180deg, #ffb020 0%, #ff8a5b 45%, #0b2a3c 100%); }
+.bg-tone2 { background-color:#fff; background-image: radial-gradient(#111 2.2px, transparent 2.6px); background-size: 10px 10px; }
+.bg-lines { background: repeating-linear-gradient(90deg, #fff 0 22px, #111 22px 24px, #fff 24px 60px, #111 60px 61px); }
+.bg-lines::before { content:''; position:absolute; inset:0; background: linear-gradient(180deg, #fff 0 15%, transparent 35% 65%, #fff 85%); }
+.bg-teal { background: linear-gradient(160deg, #0b2a3c, #12496a 55%, #1d7c8f); }
+.bg-night { background-color:#0b2a3c; background-image: radial-gradient(#1d5a77 1.4px, transparent 1.7px); background-size: 9px 9px; }
+.abs { position: absolute; }
+.bubble { position:absolute; background:#fff; border:3.5px solid #111; border-radius: 50% / 46%; padding: 22px 26px; font-family: Comic; font-weight: 700; font-size: 25px; line-height: 1.18; text-align:center; color:#111; z-index: 5; }
+.bubble.rect { border-radius: 26px; }
+.bubble::after, .bubble::before { content:''; position:absolute; width:0; height:0; border-style: solid; }
+.bubble.t-bl::before { left: 32%; bottom: -27px; border-width: 30px 13px 0 13px; border-color: #111 transparent transparent transparent; }
+.bubble.t-bl::after { left: calc(32% + 4.5px); bottom: -17px; border-width: 23px 8.5px 0 8.5px; border-color: #fff transparent transparent transparent; }
+.bubble.t-br::before { right: 32%; bottom: -27px; border-width: 30px 13px 0 13px; border-color: #111 transparent transparent transparent; }
+.bubble.t-br::after { right: calc(32% + 4.5px); bottom: -17px; border-width: 23px 8.5px 0 8.5px; border-color: #fff transparent transparent transparent; }
+.bubble.t-tl::before { left: 32%; top: -27px; border-width: 0 13px 30px 13px; border-color: transparent transparent #111 transparent; }
+.bubble.t-tl::after { left: calc(32% + 4.5px); top: -17px; border-width: 0 8.5px 23px 8.5px; border-color: transparent transparent #fff transparent; }
+.bubble.t-tr::before { right: 32%; top: -27px; border-width: 0 13px 30px 13px; border-color: transparent transparent #111 transparent; }
+.bubble.t-tr::after { right: calc(32% + 4.5px); top: -17px; border-width: 0 8.5px 23px 8.5px; border-color: transparent transparent #fff transparent; }
+.bubble.shout { border-radius: 8px; border-width: 5px; box-shadow: 6px 6px 0 #111; font-size: 28px; }
+.bubble.think { border-style: dashed; font-weight: 400; font-style: italic; }
+.cap { position:absolute; background:#fffbe6; border:3px solid #111; padding: 10px 14px; font-family: Comic; font-weight:700; font-size: 21px; line-height:1.2; color:#111; z-index:6; box-shadow: 4px 4px 0 #111; }
+.cap.dark { background:#0b2a3c; color:#fff; box-shadow: 4px 4px 0 #2bd9a0; }
+.sfx { position:absolute; font-family: Bangers; color:#fff; -webkit-text-stroke: 3px #111; paint-order: stroke fill; letter-spacing: 2px; z-index: 7; text-shadow: 5px 5px 0 #111; line-height: 1; }
+.sfx.teal { color: #2bd9a0; }
+.sfx.coral { color: #ff5c5c; }
+.sfx.lilac { color: #a594ff; }
+.sfx.amber { color: #ffb020; }
+.phone { position:absolute; border: 9px solid #111; border-radius: 30px; background:#111; overflow:hidden; box-shadow: 8px 8px 0 rgba(0,0,0,.85); z-index: 4; }
+.phone img { display:block; width:100%; border-radius: 20px; }
+.shot { position:absolute; border: 5px solid #111; border-radius: 14px; overflow:hidden; box-shadow: 8px 8px 0 rgba(0,0,0,.85); z-index: 4; background:#fff; }
+.shot img { display:block; width:100%; }
+.title { position:absolute; font-family: Bangers; color:#fff; -webkit-text-stroke: 4px #111; paint-order: stroke fill; text-shadow: 7px 7px 0 #111; z-index:7; line-height: .95; }
+.chapter { position:absolute; left: 40px; top: 26px; font-family: Bangers; font-size: 44px; letter-spacing: 2px; color:#111; z-index:8; }
+.chapter { background:#0b2a3c; color:#fff !important; padding: 2px 16px 4px; border-radius: 10px; box-shadow: 4px 4px 0 #2bd9a0; }
+.chapter small { font-family: Comic; font-weight:700; font-size: 22px; letter-spacing: 0; margin-left: 14px; color:#ffb020; }
+.folio { position:absolute; bottom: 14px; right: 40px; left: 40px; text-align: right; font-family: Comic; font-weight:700; font-size: 18px; color:#555; }
+svg.ch { position:absolute; z-index: 3; overflow: visible; }
+
+.fact { position:absolute; background:#fff; border:3.5px solid #111; border-radius: 18px; padding: 14px 16px 14px 62px; font-family: Comic; font-size: 21px; line-height: 1.22; color:#111; z-index:6; box-shadow: 6px 6px 0 #2bd9a0; }
+.fact b { display:block; font-family: Bangers; font-weight: 400; letter-spacing: 1.5px; font-size: 24px; color:#0b2a3c; margin-bottom: 2px; }
+.fact::before { content: attr(data-icon); position:absolute; left: 12px; top: 14px; width: 38px; height: 38px; border-radius: 50%; background: #ffb020; border: 3px solid #111; font-family: Bangers; font-size: 24px; display:grid; place-items:center; color:#111; }
+.fact.mint { box-shadow: 6px 6px 0 #ffb020; } .fact.mint::before { background:#2bd9a0; }
+.fact.coral::before { background:#ff5c5c; color:#fff; }
+.badge-ed { position:absolute; font-family: Bangers; letter-spacing: 2px; font-size: 30px; padding: 6px 18px; border: 4px solid #111; border-radius: 999px; background: #ffb020; color:#111; box-shadow: 5px 5px 0 #111; z-index: 8; }
+.cover-sub { position:absolute; font-family: Comic; font-weight: 700; font-size: 30px; color: #fff; z-index: 8; text-shadow: 3px 3px 0 #0b2a3c; }
+.cast { position:absolute; font-family: Comic; font-weight: 700; font-size: 19px; background:#fff; border:3px solid #111; border-radius: 12px; padding: 4px 10px; z-index: 8; box-shadow: 3px 3px 0 #111; }
