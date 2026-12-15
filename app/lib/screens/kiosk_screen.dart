@@ -269,7 +269,7 @@ class _KioskScreenState extends State<KioskScreen> {
                           children: [
                             QuickAction(
                               icon: Icons.local_shipping_outlined,
-                              label: 'Approvisionner',
+                              label: 'Charger',
                               color: Brand.accent,
                               onTap: () => _record(type: OperationType.abmReplenish, platform: _abmPlatform),
                             ),

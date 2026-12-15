@@ -82,8 +82,8 @@ await step('12-agent-machine', async () => {
   await page.getByRole('button', { name: /GAB-PLA-0001/ }).first().click(); await page.waitForTimeout(1500);
 });
 await step('13-agent-machine-today', () => scroll(420));
-// Counter cash is blocked while the machine can serve.
-await step('14-counter-blocked', async () => {
+// No cash at the counter: "Autre" offers no deposit, withdrawal or machine loading.
+await step('14-no-counter-cash', async () => {
   await page.getByRole('button', { name: 'Back' }).click({ timeout: 4000 }).catch(() => {});
   await page.waitForTimeout(1500); await top();
   await page.getByRole('button', { name: 'Autre', exact: true }).click(); await page.waitForTimeout(900);
@@ -94,8 +94,8 @@ const { token, user } = await api('/auth/login', null, { phone: '0700000101', pi
 const { balances } = await api(`/kiosks/${user.kioskIds[0]}/summary`, token);
 await step('15-reconcile', async () => {
   await back(); await top();
-  await page.getByRole('button', { name: 'Clôture' }).click(); await page.waitForTimeout(900);
-  await fill(page, 'Espèces en caisse', String(balances.CASH));
+  await page.getByRole('button', { name: 'Clôture', exact: true }).click(); await page.waitForTimeout(900);
+  if (balances.CASH) await fill(page, 'Espèces en caisse', String(balances.CASH));
   await fill(page, 'Orange Money', String(balances.FLOAT_ORANGE));
   await fill(page, 'Cash dans le GAB', String(balances.MACHINE_ABM));
   await page.mouse.move(5, 5);
@@ -104,19 +104,23 @@ await step('16-reconcile-result', async () => {
   await page.getByRole('button', { name: 'Comparer' }).click(); await page.waitForTimeout(1800);
   await scroll(1500);
 });
-// Adjamé: the machine is broken, so the agent serves at the counter.
-await step('17-fallback-home', async () => {
+// Adjamé: the GAB is broken. No counter cash: the app lists the nearest working GABs.
+await step('17-gab-down-home', async () => {
   await back();
   await page.getByRole('button', { name: 'Menu' }).click(); await page.waitForTimeout(600);
   await page.getByRole('menuitem', { name: 'Déconnexion' }).click(); await page.waitForTimeout(1500);
   await login(page, '0700000102');
-  await page.getByRole('button', { name: 'Se connecter' }).click(); await page.waitForTimeout(2500); await page.mouse.move(5, 5);
+  await page.getByRole('button', { name: 'Se connecter' }).click(); await page.waitForTimeout(2500);
+  await scroll(330); await page.mouse.move(5, 5);
 });
-await step('18-fallback-counter', async () => {
-  await page.getByRole('button', { name: 'Retrait', exact: true }).click(); await page.waitForTimeout(900);
-  await page.getByRole('button', { name: 'Wave' }).click();
-  await fill(page, 'Montant', '20000');
-  await fill(page, 'Téléphone du client', '0101123456');
+await step('18-gab-down-nearest', async () => {
+  await top();
+  await page.getByRole('button', { name: 'Retrait', exact: true }).click(); await page.waitForTimeout(1200);
+  await page.mouse.move(5, 5);
+});
+await step('19-tip-zero-cash', async () => {
+  await page.keyboard.press('Escape'); await page.waitForTimeout(800);
+  await page.getByRole('button', { name: /^Zéro/ }).click(); await page.waitForTimeout(1200);
   await page.mouse.move(5, 5);
 });
 await browser.close();

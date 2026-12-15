@@ -19,7 +19,9 @@ class _ReconcileScreenState extends State<ReconcileScreen> {
   /// What can be counted or read: the drawer, wallet floats, cash in machines.
   /// What the bank owes for an ABM is settled by the bank, not counted.
   late final _accounts = widget.state.balances.keys.where((a) {
-    if (a == 'CASH' || a.startsWith('MACHINE_')) return true;
+    // No drawer at a cash-free point: nothing to count unless cash is on the books.
+    if (a == 'CASH') return widget.state.machine['cashPolicy'] != 'none' || widget.state.balances[a] != 0;
+    if (a.startsWith('MACHINE_')) return true;
     return Platforms.byCode(a.substring(a.indexOf('_') + 1))?.isAbm != true;
   }).toList();
   late final _controllers = {for (final a in _accounts) a: TextEditingController()};

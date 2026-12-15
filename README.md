@@ -1,21 +1,30 @@
 # Kiosque Mobile Money (Côte d'Ivoire)
 
-Back office for a company that runs a network of points of sale in Côte d'Ivoire (Abidjan for now; other regions can be added), each serving mobile money (Orange Money, MTN MoMo, Moov Money, Wave) and, where installed, an ABM (Automated Banking Machine, GAB) that the company services. The ABMs are deposit-and-withdrawal machines (cash recyclers) that **work with the agents**: the agent prepares a customer's deposit or withdrawal in the app and gives a one-time code; the customer types it at the machine, which takes or pays the notes. The agent handles the e-money only, never the cash. Counter cash remains as a fallback when the machine cannot serve. Agents see their floats and the machine's cash and close the day. Head office follows every point live, gets low-balance alerts, moves cash or float between points, edits or closes points, configures platforms and manages staff.
+Back office for a company that runs a network of points of sale in Côte d'Ivoire (Abidjan for now; other regions can be added), each serving mobile money (Orange Money, MTN MoMo, Moov Money, Wave) and, where installed, an ABM (Automated Banking Machine, GAB) that the company services. The ABMs are deposit-and-withdrawal machines (cash recyclers) that **work with the agents**: the agent prepares a customer's deposit or withdrawal in the app and gives a one-time code; the customer types it at the machine, which takes or pays the notes. The agent handles the e-money only, **never the cash**: there is no cash drawer at the points. When a point's GAB is down, the app lists the nearest working GABs (counter cash can be allowed as a fallback with `COUNTER_CASH=fallback`). Agents see their floats and the machine's cash and close the day. Head office follows every point live, gets low-balance alerts, moves cash or float between points, edits or closes points, configures platforms and manages staff.
+
+Two editions, one code base (`EDITION`):
+
+| Edition | Who serves the customer | Notes |
+| --- | --- | --- |
+| `agents` (default) | The agent gives a code for the point's GAB, or the customer serves themselves below the ID threshold | No cash at the counter; nearest working GABs when a GAB is down |
+| `gab` | The customer alone at the GAB, paying or receiving e-money by QR, SMS code or phone approval | No agents: head office only. ID read by the machine from 100 000 F, up to 1 000 000 F (`ABM_SELF_MAX_XOF`) |
+
+The first version (counter cash as fallback, three GABs) is kept on branch `v1-agents-gab`.
 
 Two levels only:
 
 | Role | Sees | Can |
 | --- | --- | --- |
 | Siège (head office, `ADMIN`) | All points | Everything: open, edit and close points; add or switch off platforms (incl. ABM); staff and PINs; transfers; capital; security journal |
-| Agent | Their own open point | Serve deposits and withdrawals through the machine with codes (counter cash only as a fallback), record operations, see today's activity and their ABM's live status, end-of-day close, change own PIN |
+| Agent | Their own open point | Serve deposits and withdrawals through the machine with codes (no counter cash), record operations, see today's activity and their ABM's live status, end-of-day close, change own PIN |
 
 | Agent | Head office | ABMs |
 | --- | --- | --- |
 | ![Agent home](docs/screenshots/02-agent-home.png) | ![Head office home](docs/screenshots/20-dashboard.png) | ![ABM status](docs/screenshots/27-abm-list.png) |
 
-| Deposit code | Notes in the machine: send the e-money | Withdrawal paid by the machine |
+| Deposit code | GAB down: nearest working GABs | GAB-only edition: head office |
 | --- | --- | --- |
-| ![Deposit code](docs/screenshots/06-deposit-code.png) | ![To send](docs/screenshots/07-deposit-to-send.png) | ![Withdrawal done](docs/screenshots/11-withdrawal-done.png) |
+| ![Deposit code](docs/screenshots/06-deposit-code.png) | ![Nearest GABs](docs/screenshots/18-gab-down-nearest.png) | ![GAB edition](docs/screenshots/g02-dashboard.png) |
 
 The app **records** operations; it does not execute them. Cash-in and cash-out still happen on each operator's own agent app or USSD. This keeps the product outside BCEAO payment-service licensing for the MVP. See [docs/PLAN.md](docs/PLAN.md) for the product plan and regulatory notes, and [docs/screenshots](docs/screenshots) for every screen.
 
@@ -47,7 +56,7 @@ cd ../app
 flutter run --dart-define=API_URL=http://10.0.2.2:3000
 ```
 
-With `DEMO_SEED=true` (set in `.env.example`) the API starts with a fictional company of five points in Abidjan (Plateau, Adjamé, Yopougon, Cocody, Treichville), ABMs serviced by the company at Plateau, Adjamé and Cocody, and a day of activity. Every demo user's PIN is `582417`:
+With `DEMO_SEED=true` (set in `.env.example`) the API starts with a fictional company of five points in Abidjan (Plateau, Adjamé, Yopougon, Cocody, Treichville), one ABM at each (Adjamé's in fault, Cocody's low on cash), and a day of activity. With `EDITION=gab` the same five sites are GABs only, with no agents. Every demo user's PIN is `582417`:
 
 | Phone | User |
 | --- | --- |
@@ -58,14 +67,14 @@ Tests: `npm test && npm run test:e2e` in `backend/`, `flutter test` in `app/`.
 
 ## Try it on a Mac (no Flutter needed)
 
-`tools/mac-demo/build-kit.sh <dir>` builds `kiosque-demo-mac.zip`: the API, the web app and a
+`tools/mac-demo/build-kit.sh <dir> agents|gab` builds `kiosque-demo-mac-<edition>.zip`: the API, the web app and a
 browser **GAB screen** (`tools/gab-screen/gab.html`, signed like a real machine) served by one
 local server. On the Mac, install Node.js 22+, unzip, right-click `start.command` > Open. The app
 opens at http://localhost:3000/ and the GAB screen at http://localhost:3000/gab.html
 (demo PIN 582417). `WEB_DIR` is what makes the API serve the web build; leave it unset in production.
 
-A five-page manga-style story of how the app works is in `docs/manga/` (source and renderer:
-`docs/manga/source/`, `tools/demo/render-manga.mjs`).
+Manga-style stories of how the app works, one per edition, are in `docs/manga/` (source and
+renderer: `docs/manga/source/`, `tools/demo/render-manga.mjs`).
 
 ## API (v1)
 
@@ -130,9 +139,12 @@ At a point whose machine is in service, deposits and withdrawals go through the 
 - **Codes** are single use, valid `ABM_CODE_MINUTES` (15), work only at the point's own machine,
   are stored as an HMAC (and encrypted for re-display), and five wrong codes lock code entry at
   that machine for 10 minutes.
-- **Counter cash** is refused while the machine can serve (`COUNTER_CASH=fallback`, the default):
-  the agent handles notes only when the machine is down, offline, out of service or short of
-  notes for a withdrawal. Operations uploaded from the offline queue are always accepted.
+- **Counter cash** is refused (`COUNTER_CASH=none`, the default; code `NO_CASH`), online or
+  offline, and so are agents loading or emptying a machine. When the point's GAB cannot serve, the
+  refusal and the point's summary list the working GABs elsewhere, nearest first (by commune
+  centre until points carry GPS positions). `COUNTER_CASH=fallback` restores the first version's
+  rule (notes at the counter only while the machine cannot serve); `allowed` turns it off.
+- `GET /v1/config` (public) tells the apps and the GAB screen the edition, cash policy and limits.
 - **Machine cash** is brought and collected by head office or its cash-in-transit company
   (`ABM_REPLENISH`, `ABM_COLLECT`), not by the agent. Deposits refill the cassettes (recycling).
 - The agent who prepared the order is accountable for it; the machine's timeline shows each code

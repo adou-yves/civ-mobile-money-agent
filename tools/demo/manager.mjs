@@ -37,7 +37,7 @@ await step('32-abm-register', async () => {
   await page.getByRole('button', { name: 'Connecter un GAB' }).click(); await page.waitForTimeout(800);
   await page.getByRole('button', { name: /Point de vente/ }).click(); await page.waitForTimeout(500);
   await page.getByRole('menuitem', { name: /ABJ-TRE-01/ }).last().click(); await page.waitForTimeout(500);
-  await fill(page, 'Numéro de série', 'GAB-TRE-0001');
+  await fill(page, 'Numéro de série', 'GAB-TRE-0002');
   await fill(page, 'Modèle', 'Hyosung MX8800');
 });
 await step('33-abm-key', async () => { await page.getByRole('button', { name: 'Connecter', exact: true }).click(); await page.waitForTimeout(1500); });

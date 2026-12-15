@@ -74,8 +74,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           : HeroTag(
                               icon: Icons.atm,
                               text:
-                                  '$serving GAB sur ${machines.length} en service'
-                                  '${cashFree ? ' · zéro espèces au guichet' : ''}',
+                                  '$serving GAB sur ${machines.length} servent les clients'
+                                  '${gab
+                                      ? ' · 100 % libre-service'
+                                      : cashFree
+                                      ? ' · zéro espèces au guichet'
+                                      : ''}',
                               color: serving == machines.length ? Brand.mint : Brand.mango,
                             ),
                       lines: [
