@@ -42,6 +42,11 @@ The app **records** operations; it does not execute them. Cash-in and cash-out s
 - The token is kept in the phone's secure storage (Android Keystore, iOS Keychain).
 - Every sign-in, failure, lockout and change (points, platforms, staff, transfers, capital, day close) goes to an **append-only journal** that head office reads in the app.
 - Agents can only reach their own point; every head-office route is refused to agents (tested). Security headers on every response; `AUTH_SECRET` of 32+ characters required in production.
+- Settings are checked at start-up: a typo or out-of-range value (`AUTH_MAX_FAILED=five`, `EDITION=GAB`) stops the
+  server instead of weakening a rule. With `NODE_ENV=production` it also refuses demo data, `WEB_DIR`, `CORS_ORIGIN=*`,
+  the simulated wallet gateway, a missing or shared `ABM_KEY_SECRET` and a leftover `BOOTSTRAP_ADMIN_PIN`
+  (`backend/src/env.ts`). The GAB-only edition refuses counter cash and agent accounts. Release builds of the app
+  refuse an API address that is not https.
 
 ## Run locally
 
