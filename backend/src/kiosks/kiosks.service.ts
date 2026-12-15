@@ -151,6 +151,11 @@ export class KiosksService {
         cash: serving?.cash ?? null,
         smallestNote: serving?.smallestNote ?? null,
         machineFirst: this.config.machineFirst,
+        cashPolicy: this.config.cashPolicy,
+        /** Where to send customers when this point's machine cannot serve. */
+        alternatives: serving
+          ? []
+          : await this.abm.servingElsewhere(kiosk.companyId, kioskId),
       },
     };
   }
@@ -164,7 +169,7 @@ export class KiosksService {
     kioskId: string,
     dto: OperationDto,
     meta?: Meta,
-    /** Offline queue: the cash already changed hands, so the machine-first rule is not applied. */
+    /** Offline queue: under the fallback policy the cash already changed hands, so the machine rule is not applied. */
     opts: { offline?: boolean } = {},
   ): Promise<RecordResult> {
     const kiosk = await this.kiosk(user, kioskId);
@@ -215,22 +220,46 @@ export class KiosksService {
     }
 
     if (
-      this.config.machineFirst &&
-      !opts.offline &&
-      (input.type === 'CASH_IN' || input.type === 'CASH_OUT')
-    ) {
-      // The agent handles cash only when the point's machine cannot serve.
-      const m = await this.abm.servingMachine(kioskId);
-      const canServe =
-        m &&
-        (input.type === 'CASH_IN' ||
-          (m.cash >= input.amount && input.amount % m.smallestNote === 0));
-      if (canServe)
+      this.config.cashPolicy === 'none' &&
+      (input.type === 'ABM_LOAD' || input.type === 'ABM_UNLOAD')
+    )
+      // No cash drawer at the point: the cash-in-transit company loads and
+      // empties the machines for head office (ABM_REPLENISH / ABM_COLLECT).
+      throw new UnprocessableEntityException({
+        message:
+          'nobody at the point handles cash: head office replenishes and collects the GAB',
+        code: 'NO_CASH',
+      });
+
+    if (input.type === 'CASH_IN' || input.type === 'CASH_OUT') {
+      if (this.config.cashPolicy === 'none') {
+        // Nobody at the point handles customers' notes: the GABs do.
+        const here = await this.abm.servingMachine(kioskId);
         throw new UnprocessableEntityException({
-          message:
-            'the ABM at this point serves this operation: give the customer a code',
-          code: 'USE_ABM',
+          message: here
+            ? "agents do not handle cash: give the customer a code for this point's GAB"
+            : 'agents do not handle cash: send the customer to a working GAB',
+          code: 'NO_CASH',
+          machineHere: !!here,
+          alternatives: here
+            ? []
+            : await this.abm.servingElsewhere(kiosk.companyId, kioskId),
         });
+      }
+      if (this.config.cashPolicy === 'fallback' && !opts.offline) {
+        // The agent handles cash only when the point's machine cannot serve.
+        const m = await this.abm.servingMachine(kioskId);
+        const canServe =
+          m &&
+          (input.type === 'CASH_IN' ||
+            (m.cash >= input.amount && input.amount % m.smallestNote === 0));
+        if (canServe)
+          throw new UnprocessableEntityException({
+            message:
+              'the ABM at this point serves this operation: give the customer a code',
+            code: 'USE_ABM',
+          });
+      }
     }
 
     if (input.operatorRef) {

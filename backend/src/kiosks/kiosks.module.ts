@@ -13,6 +13,7 @@ import { AuthGuard } from '../auth/auth.guard.js';
 import { AuthService } from '../auth/auth.service.js';
 import { PlatformsController } from '../platforms/platforms.controller.js';
 import { BUSINESS_CONFIG, loadBusinessConfig } from '../config.js';
+import { ConfigController } from '../config.controller.js';
 import { DemoSeeder } from '../demo/seed.js';
 import { NetworkController } from '../network/network.controller.js';
 import { NetworkService } from '../network/network.service.js';
@@ -31,6 +32,7 @@ import { KiosksService } from './kiosks.service.js';
     AbmGatewayController,
     AbmOrdersController,
     AuthController,
+    ConfigController,
     KiosksController,
     NetworkController,
     PlatformsController,

@@ -257,6 +257,31 @@ export class AbmService {
   }
 
   /** A paid order has already moved the counter: the next heartbeat must not post it again. */
+  /** Other points whose machine serves customers now (to send a customer there). */
+  /**
+   * Working GABs elsewhere in the network, nearest first (by commune centre
+   * until points carry GPS positions), for a customer the point cannot serve.
+   */
+  async servingElsewhere(companyId: string, exceptKioskId?: string) {
+    const kiosks = await this.store.listKiosks(companyId);
+    const from = kiosks.find((k) => k.id === exceptKioskId)?.commune;
+    const out = [];
+    for (const k of kiosks) {
+      if (!k.active || k.id === exceptKioskId) continue;
+      const m = await this.servingMachine(k.id);
+      if (m)
+        out.push({
+          kioskId: k.id,
+          name: k.name,
+          code: k.code,
+          commune: k.commune,
+          cash: m.cash,
+          km: communeDistanceKm(from, k.commune),
+        });
+    }
+    return out.sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9));
+  }
+
   async creditCounter(device: AbmDevice, amount: number) {
     if (device.lastCounter !== null)
       await this.abm.update(device.id, {
@@ -463,4 +488,39 @@ export class AbmService {
       pendingCommands: pending,
     };
   }
+}
+
+/** Approximate centres of Abidjan's communes (lat, lon). */
+const COMMUNE_CENTRES: Record<string, [number, number]> = {
+  abobo: [5.4237, -4.0204],
+  adjame: [5.3667, -4.0167],
+  anyama: [5.4947, -4.0518],
+  attecoube: [5.3369, -4.0436],
+  bingerville: [5.355, -3.8853],
+  cocody: [5.3602, -3.9677],
+  koumassi: [5.2985, -3.9445],
+  marcory: [5.3036, -3.9832],
+  plateau: [5.3237, -4.0225],
+  'port-bouet': [5.2562, -3.9262],
+  songon: [5.3167, -4.25],
+  treichville: [5.2928, -4.0128],
+  yopougon: [5.3364, -4.0894],
+};
+
+const norm = (c: string) =>
+  c
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, '-');
+
+/** Straight-line distance between two communes' centres, rounded to 0.1 km. */
+export function communeDistanceKm(a?: string | null, b?: string | null) {
+  const p = a ? COMMUNE_CENTRES[norm(a)] : undefined;
+  const q = b ? COMMUNE_CENTRES[norm(b)] : undefined;
+  if (!p || !q) return null;
+  const rad = Math.PI / 180;
+  const x = (q[1] - p[1]) * rad * Math.cos(((p[0] + q[0]) / 2) * rad);
+  const y = (q[0] - p[0]) * rad;
+  return Math.round(Math.sqrt(x * x + y * y) * 6371 * 10) / 10;
 }

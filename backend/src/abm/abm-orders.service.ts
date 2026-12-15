@@ -59,6 +59,8 @@ export interface SelfStartDto {
   /** Withdrawal only; a deposit is whatever notes the customer inserts, up to the limit. */
   amount?: number;
   payMethod?: PayMethod;
+  /** ID card read at the machine (when the machine may check IDs): lifts the ID threshold. */
+  customer?: { idType?: string; idNumber?: string };
 }
 
 /** The machine takes notes only; the smallest CFA franc note is 1 000 F. */
@@ -102,17 +104,33 @@ export class AbmOrdersService {
     @Inject(BUSINESS_CONFIG) private readonly config: BusinessConfig,
   ) {}
 
-  /** Largest operation a customer may do alone at the machine: below the ID threshold. */
+  /**
+   * Largest operation a customer may do alone at the machine. Without an ID
+   * check at the machine: just below the ID threshold (above it, the agent
+   * steps in). With one (GAB-only edition): up to this limit, ID shown above
+   * the threshold.
+   */
   get selfMax() {
     return Number(
-      process.env.ABM_SELF_MAX_XOF ?? this.config.kyc.idRequiredFromXof - 1,
+      process.env.ABM_SELF_MAX_XOF ??
+        (this.config.selfIdAtMachine
+          ? 1_000_000
+          : this.config.kyc.idRequiredFromXof - 1),
     );
+  }
+
+  /** Most a customer may do alone without showing an ID. */
+  get selfMaxNoId() {
+    return Math.min(this.selfMax, this.config.kyc.idRequiredFromXof - 1);
   }
 
   /** What the app needs to offer each wallet's payment methods. */
   options() {
     return {
+      edition: this.config.edition,
       selfMax: this.selfMax,
+      selfMaxNoId: this.selfMaxNoId,
+      selfIdAtMachine: this.config.selfIdAtMachine,
       autoPayout: this.autoPayout,
       methods: Object.fromEntries(
         ['ORANGE', 'MTN', 'MOOV', 'WAVE'].map((op) => [
@@ -135,6 +153,10 @@ export class AbmOrdersService {
     meta?: RequestMeta,
   ) {
     const kiosk = await this.kiosk(user, kioskId);
+    if (this.config.edition === 'gab')
+      throw new UnprocessableEntityException(
+        'this company serves customers at the GABs only (self-service)',
+      );
     const again = (await this.abmStore.orders(kioskId)).find(
       (o) => o.clientId === dto.clientId,
     );
@@ -366,13 +388,18 @@ export class AbmOrdersService {
         'this machine is not serving customers',
       );
 
+    const hasId = !!(
+      this.config.selfIdAtMachine &&
+      dto.customer?.idType &&
+      dto.customer?.idNumber
+    );
+    const limit = hasId ? this.selfMax : this.selfMaxNoId;
     let amount: number;
     let method: PayMethod | undefined;
     if (dto.kind === 'DEPOSIT') {
-      // Notes up to the self-service limit, as far as the float covers the e-money.
+      // Notes up to the limit, as far as the float covers the e-money.
       const float = await this.freeFloat(device.kioskId, dto.operator);
-      amount =
-        Math.floor(Math.min(this.selfMax, float) / DEPOSIT_STEP) * DEPOSIT_STEP;
+      amount = Math.floor(Math.min(limit, float) / DEPOSIT_STEP) * DEPOSIT_STEP;
       if (amount < DEPOSIT_STEP)
         throw new UnprocessableEntityException(
           `insufficient balance in ${floatAccount(dto.operator)}`,
@@ -381,11 +408,22 @@ export class AbmOrdersService {
       amount = dto.amount ?? 0;
       if (!Number.isSafeInteger(amount) || amount <= 0)
         throw new BadRequestException('a withdrawal needs an amount');
-      if (amount > this.selfMax)
+      if (
+        amount > this.selfMax ||
+        (amount > limit && !this.config.selfIdAtMachine)
+      )
         throw new UnprocessableEntityException({
-          message: 'above the self-service limit: see the agent',
-          code: 'SEE_AGENT',
-          limit: this.selfMax,
+          message: this.config.selfIdAtMachine
+            ? 'above the machine limit'
+            : 'above the self-service limit: see the agent',
+          code: this.config.selfIdAtMachine ? 'ABOVE_LIMIT' : 'SEE_AGENT',
+          limit: this.config.selfIdAtMachine ? this.selfMax : limit,
+        });
+      if (amount > limit)
+        throw new UnprocessableEntityException({
+          message: 'an ID is required for this amount',
+          code: 'ID_REQUIRED',
+          from: this.config.kyc.idRequiredFromXof,
         });
       method = dto.payMethod ?? this.wallets.methods(dto.operator)[0];
       this.assertMethod(dto.operator, method);
@@ -405,7 +443,12 @@ export class AbmOrdersService {
       sealedCode: '',
       status: 'AT_MACHINE',
       deviceId: device.id,
-      customer: { phone: msisdn },
+      customer: {
+        phone: msisdn,
+        ...(hasId
+          ? { idType: dto.customer!.idType, idNumber: dto.customer!.idNumber }
+          : {}),
+      },
       createdBy: `${DEVICE_ACTOR}${device.serial}`,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
@@ -786,6 +829,14 @@ export class AbmOrdersService {
       status: o.status,
       /** Deposit: the most the customer may insert; withdrawal: the amount to pay. */
       amount: o.amount,
+      /** Deposit without ID: showing an ID at the machine raises the limit to this. */
+      idRaisesLimitTo:
+        o.kind === 'DEPOSIT' &&
+        this.config.selfIdAtMachine &&
+        !o.customer?.idNumber &&
+        o.status === 'AT_MACHINE'
+          ? this.selfMax
+          : null,
       wallet: await this.walletName(o),
       payment: this.paymentView(o),
       message: o.message ?? null,

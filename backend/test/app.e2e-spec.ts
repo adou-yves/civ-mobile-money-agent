@@ -229,75 +229,6 @@ describe('Kiosk network API (e2e)', () => {
     expect(dash.body.closedPoints[0].code).toBe('ABJ-TRE-01');
   });
 
-  it('runs an ABM: load, withdrawals dispensed, unload, and platform switch-off', async () => {
-    const admin = await login(DEMO_USERS.admin.phone);
-    const agent = await login(DEMO_USERS.agents[0]);
-    const kioskId = agent.body.user.kioskIds[0] as string;
-    expect(agent.body.user.mustChangePin).toBe(false);
-    const me = await request(server)
-      .get('/v1/me')
-      .set('authorization', agent.auth)
-      .expect(200);
-    expect(me.body.platforms.map((p: { code: string }) => p.code)).toContain(
-      'ABM',
-    );
-
-    const sum = async () =>
-      (
-        await request(server)
-          .get(`/v1/kiosks/${kioskId}/summary`)
-          .set('authorization', agent.auth)
-      ).body.balances;
-    const before = await sum();
-    expect(before.MACHINE_ABM).toBeGreaterThan(0);
-    const op = (type: string, amount: number, operator = 'ABM') =>
-      request(server)
-        .post(`/v1/kiosks/${kioskId}/operations`)
-        .set('authorization', agent.auth)
-        .send({
-          clientId: randomUUID(),
-          type,
-          amount,
-          operator,
-          occurredAt: `${DAY}T13:00:00Z`,
-        });
-
-    // The machine is connected: its withdrawals arrive by themselves, nobody types them.
-    await op('ABM_DISPENSED', 200_000).expect(422);
-    await op('ABM_LOAD', 100_000).expect(201);
-    await op('ABM_UNLOAD', 50_000).expect(201);
-    // ABM operations do not apply to a wallet, and wallet operations do not apply to an ABM.
-    await op('ABM_LOAD', 1_000, 'ORANGE').expect(422);
-    await op('CASH_IN', 1_000, 'ABM').expect(422);
-    // Nobody can take out more than the machine holds.
-    await op('ABM_UNLOAD', 90_000_000).expect(422);
-
-    const after = await sum();
-    expect(after.MACHINE_ABM).toBe(before.MACHINE_ABM + 100_000 - 50_000);
-    expect(after.CASH).toBe(before.CASH - 100_000 + 50_000);
-
-    // Head office switches the platform off: agents stop seeing and using it.
-    await request(server)
-      .patch('/v1/platforms/ABM')
-      .set('authorization', admin.auth)
-      .send({ active: false })
-      .expect(200);
-    const me2 = await request(server)
-      .get('/v1/me')
-      .set('authorization', agent.auth)
-      .expect(200);
-    expect(
-      me2.body.platforms.map((p: { code: string }) => p.code),
-    ).not.toContain('ABM');
-    await op('ABM_LOAD', 1_000).expect(422);
-    // And can add a new one.
-    await request(server)
-      .post('/v1/platforms')
-      .set('authorization', admin.auth)
-      .send({ code: 'DJAMO', name: 'Djamo', color: '#111111' })
-      .expect(201);
-  });
-
   it('connects the ABMs: signed heartbeats, automatic withdrawals, status and commands', async () => {
     const admin = await login(DEMO_USERS.admin.phone);
     const agent = await login(DEMO_USERS.agents[0]);
@@ -323,7 +254,7 @@ describe('Kiosk network API (e2e)', () => {
       .get('/v1/abm/devices')
       .set('authorization', admin.auth)
       .expect(200);
-    expect(list.body).toHaveLength(3);
+    expect(list.body).toHaveLength(5);
     const health = Object.fromEntries(
       list.body.map((d: { serial: string; health: string }) => [
         d.serial,
@@ -334,6 +265,8 @@ describe('Kiosk network API (e2e)', () => {
       'GAB-PLA-0001': 'OK',
       'GAB-ADJ-0001': 'FAULT',
       'GAB-COC-0001': 'LOW_CASH',
+      'GAB-YOP-0001': 'OK',
+      'GAB-TRE-0001': 'OK',
     });
     const pla = list.body.find((d: { serial: string }) => d.serial === plateau);
     expect(pla.cashGap).toBe(0);
@@ -440,10 +373,21 @@ describe('Kiosk network API (e2e)', () => {
       .send({
         kioskId: yop.id,
         platformCode: 'ABM',
-        serial: 'GAB-YOP-0001',
+        serial: 'GAB-YOP-0002',
         model: 'NCR SelfServ 6622',
       })
       .expect(201);
+    // A serial already registered is refused.
+    await request(server)
+      .post('/v1/abm/devices')
+      .set('authorization', admin.auth)
+      .send({
+        kioskId: yop.id,
+        platformCode: 'ABM',
+        serial: 'GAB-YOP-0001',
+        model: 'X',
+      })
+      .expect(409);
     expect(reg.body.device.health).toBe('NOT_CONNECTED');
     await request(server)
       .post('/v1/abm/devices')
@@ -451,18 +395,18 @@ describe('Kiosk network API (e2e)', () => {
       .send({
         kioskId: yop.id,
         platformCode: 'ORANGE',
-        serial: 'GAB-YOP-0002',
+        serial: 'GAB-YOP-0003',
         model: 'X',
       })
       .expect(422);
     const first = { ...report, cassettes: [], dispensedCounter: 0 };
-    await send('heartbeat', first, 'GAB-YOP-0001', reg.body.key).expect(200);
+    await send('heartbeat', first, 'GAB-YOP-0002', reg.body.key).expect(200);
     await request(server)
       .patch(`/v1/abm/devices/${reg.body.device.id}`)
       .set('authorization', admin.auth)
       .send({ enabled: false })
       .expect(200);
-    await send('heartbeat', first, 'GAB-YOP-0001', reg.body.key).expect(401);
+    await send('heartbeat', first, 'GAB-YOP-0002', reg.body.key).expect(401);
     const journal = await request(server)
       .get(`/v1/audit?day=${new Date().toISOString().slice(0, 10)}`)
       .set('authorization', admin.auth)
@@ -512,7 +456,7 @@ describe('Kiosk network API (e2e)', () => {
         customer: { phone: '0707070707' },
       })
       .expect(422);
-    expect(counter.body.code).toBe('USE_ABM');
+    expect(counter.body.code).toBe('NO_CASH');
 
     // Deposit: code → the machine counts the notes → the agent sends the e-money.
     const depositBody = {
@@ -863,100 +807,6 @@ describe('Kiosk network API (e2e)', () => {
     await gw(`self/${sw2.body.id}/cancel`, {}).expect(200);
   });
 
-  it('runs a counter day for an agent: serve, retry offline, refuse, reconcile', async () => {
-    const agent = await login(DEMO_USERS.agents[2]); // Yopougon: no machine
-    const kioskId = agent.body.user.kioskIds[0] as string;
-    const before = (
-      await request(server)
-        .get(`/v1/kiosks/${kioskId}/summary`)
-        .set('authorization', agent.auth)
-    ).body.balances;
-    const base = {
-      occurredAt: `${DAY}T13:00:00Z`,
-      customer: { phone: '0707070707' },
-    };
-
-    const cashIn = {
-      ...base,
-      clientId: randomUUID(),
-      type: 'CASH_IN',
-      amount: 25_000,
-      operator: 'ORANGE',
-    };
-    await request(server)
-      .post(`/v1/kiosks/${kioskId}/operations`)
-      .set('authorization', agent.auth)
-      .send(cashIn)
-      .expect(201);
-    const retry = await request(server)
-      .post(`/v1/kiosks/${kioskId}/operations`)
-      .set('authorization', agent.auth)
-      .send(cashIn)
-      .expect(201);
-    expect(retry.body.status).toBe('duplicate');
-
-    // ID required at 100 000 F CFA and above (placeholder threshold).
-    await request(server)
-      .post(`/v1/kiosks/${kioskId}/operations`)
-      .set('authorization', agent.auth)
-      .send({
-        ...base,
-        clientId: randomUUID(),
-        type: 'CASH_OUT',
-        amount: 150_000,
-        operator: 'ORANGE',
-      })
-      .expect(422);
-    // Agents cannot inject capital.
-    await request(server)
-      .post(`/v1/kiosks/${kioskId}/operations`)
-      .set('authorization', agent.auth)
-      .send({
-        ...base,
-        clientId: randomUUID(),
-        type: 'CAPITAL_DEPOSIT',
-        amount: 1_000,
-      })
-      .expect(403);
-    // Cannot pay out more cash than the drawer holds.
-    await request(server)
-      .post(`/v1/kiosks/${kioskId}/operations`)
-      .set('authorization', agent.auth)
-      .send({
-        ...base,
-        clientId: randomUUID(),
-        type: 'CASH_OUT',
-        amount: 90_000_000,
-        operator: 'ORANGE',
-      })
-      .expect(422);
-
-    const after = (
-      await request(server)
-        .get(`/v1/kiosks/${kioskId}/summary`)
-        .set('authorization', agent.auth)
-    ).body.balances;
-    expect(after.CASH).toBe(before.CASH + 25_000);
-    expect(after.FLOAT_ORANGE).toBe(before.FLOAT_ORANGE - 25_000);
-
-    const recon = await request(server)
-      .post(`/v1/kiosks/${kioskId}/reconciliation`)
-      .set('authorization', agent.auth)
-      .send({
-        counted: { CASH: after.CASH - 500, FLOAT_ORANGE: after.FLOAT_ORANGE },
-        post: true,
-      })
-      .expect(200);
-    expect(recon.body.totalVariance).toBe(-500);
-
-    const ops = await request(server)
-      .get(`/v1/kiosks/${kioskId}/operations`)
-      .query({ day: DAY })
-      .set('authorization', agent.auth)
-      .expect(200);
-    expect(ops.body[0].recordedByName).toBe('Fatou Traoré');
-  });
-
   it('gives head office a network dashboard and moves float between points', async () => {
     const admin = await login(DEMO_USERS.admin.phone);
     const dash = await request(server)
@@ -1045,5 +895,390 @@ describe('Kiosk network API (e2e)', () => {
     expect(res.body.user.mustChangePin).toBe(true);
     expect(res.body.user.kioskIds).toEqual([k.body.id]);
     expect(res.body.user.pinHash).toBeUndefined();
+  });
+
+  describe('when head office allows counter cash as a fallback (COUNTER_CASH=fallback)', () => {
+    beforeAll(() => {
+      process.env.COUNTER_CASH = 'fallback';
+    });
+    afterAll(() => {
+      delete process.env.COUNTER_CASH;
+    });
+
+    it('runs an ABM: load, withdrawals dispensed, unload, and platform switch-off', async () => {
+      const admin = await login(DEMO_USERS.admin.phone);
+      const agent = await login(DEMO_USERS.agents[0]);
+      const kioskId = agent.body.user.kioskIds[0] as string;
+      expect(agent.body.user.mustChangePin).toBe(false);
+      const me = await request(server)
+        .get('/v1/me')
+        .set('authorization', agent.auth)
+        .expect(200);
+      expect(me.body.platforms.map((p: { code: string }) => p.code)).toContain(
+        'ABM',
+      );
+
+      const sum = async () =>
+        (
+          await request(server)
+            .get(`/v1/kiosks/${kioskId}/summary`)
+            .set('authorization', agent.auth)
+        ).body.balances;
+      const before = await sum();
+      expect(before.MACHINE_ABM).toBeGreaterThan(0);
+      const op = (type: string, amount: number, operator = 'ABM') =>
+        request(server)
+          .post(`/v1/kiosks/${kioskId}/operations`)
+          .set('authorization', agent.auth)
+          .send({
+            clientId: randomUUID(),
+            type,
+            amount,
+            operator,
+            occurredAt: `${DAY}T13:00:00Z`,
+          });
+
+      // The machine is connected: its withdrawals arrive by themselves, nobody types them.
+      await op('ABM_DISPENSED', 200_000).expect(422);
+      await op('ABM_LOAD', 100_000).expect(201);
+      await op('ABM_UNLOAD', 50_000).expect(201);
+      // ABM operations do not apply to a wallet, and wallet operations do not apply to an ABM.
+      await op('ABM_LOAD', 1_000, 'ORANGE').expect(422);
+      await op('CASH_IN', 1_000, 'ABM').expect(422);
+      // Nobody can take out more than the machine holds.
+      await op('ABM_UNLOAD', 90_000_000).expect(422);
+
+      const after = await sum();
+      expect(after.MACHINE_ABM).toBe(before.MACHINE_ABM + 100_000 - 50_000);
+      expect(after.CASH).toBe(before.CASH - 100_000 + 50_000);
+
+      // Head office switches the platform off: agents stop seeing and using it.
+      await request(server)
+        .patch('/v1/platforms/ABM')
+        .set('authorization', admin.auth)
+        .send({ active: false })
+        .expect(200);
+      const me2 = await request(server)
+        .get('/v1/me')
+        .set('authorization', agent.auth)
+        .expect(200);
+      expect(
+        me2.body.platforms.map((p: { code: string }) => p.code),
+      ).not.toContain('ABM');
+      await op('ABM_LOAD', 1_000).expect(422);
+      // And can add a new one.
+      await request(server)
+        .post('/v1/platforms')
+        .set('authorization', admin.auth)
+        .send({ code: 'DJAMO', name: 'Djamo', color: '#111111' })
+        .expect(201);
+    });
+
+    it('runs a counter day for an agent: serve, retry offline, refuse, reconcile', async () => {
+      const agent = await login(DEMO_USERS.agents[1]); // Adjamé: its GAB is broken
+      const kioskId = agent.body.user.kioskIds[0] as string;
+      const before = (
+        await request(server)
+          .get(`/v1/kiosks/${kioskId}/summary`)
+          .set('authorization', agent.auth)
+      ).body.balances;
+      const base = {
+        occurredAt: `${DAY}T13:00:00Z`,
+        customer: { phone: '0707070707' },
+      };
+
+      const cashIn = {
+        ...base,
+        clientId: randomUUID(),
+        type: 'CASH_IN',
+        amount: 25_000,
+        operator: 'ORANGE',
+      };
+      await request(server)
+        .post(`/v1/kiosks/${kioskId}/operations`)
+        .set('authorization', agent.auth)
+        .send(cashIn)
+        .expect(201);
+      const retry = await request(server)
+        .post(`/v1/kiosks/${kioskId}/operations`)
+        .set('authorization', agent.auth)
+        .send(cashIn)
+        .expect(201);
+      expect(retry.body.status).toBe('duplicate');
+
+      // ID required at 100 000 F CFA and above (placeholder threshold).
+      await request(server)
+        .post(`/v1/kiosks/${kioskId}/operations`)
+        .set('authorization', agent.auth)
+        .send({
+          ...base,
+          clientId: randomUUID(),
+          type: 'CASH_OUT',
+          amount: 150_000,
+          operator: 'ORANGE',
+        })
+        .expect(422);
+      // Agents cannot inject capital.
+      await request(server)
+        .post(`/v1/kiosks/${kioskId}/operations`)
+        .set('authorization', agent.auth)
+        .send({
+          ...base,
+          clientId: randomUUID(),
+          type: 'CAPITAL_DEPOSIT',
+          amount: 1_000,
+        })
+        .expect(403);
+      // Cannot pay out more cash than the drawer holds.
+      await request(server)
+        .post(`/v1/kiosks/${kioskId}/operations`)
+        .set('authorization', agent.auth)
+        .send({
+          ...base,
+          clientId: randomUUID(),
+          type: 'CASH_OUT',
+          amount: 90_000_000,
+          operator: 'ORANGE',
+        })
+        .expect(422);
+
+      const after = (
+        await request(server)
+          .get(`/v1/kiosks/${kioskId}/summary`)
+          .set('authorization', agent.auth)
+      ).body.balances;
+      expect(after.CASH).toBe(before.CASH + 25_000);
+      expect(after.FLOAT_ORANGE).toBe(before.FLOAT_ORANGE - 25_000);
+
+      const recon = await request(server)
+        .post(`/v1/kiosks/${kioskId}/reconciliation`)
+        .set('authorization', agent.auth)
+        .send({
+          counted: { CASH: after.CASH - 500, FLOAT_ORANGE: after.FLOAT_ORANGE },
+          post: true,
+        })
+        .expect(200);
+      expect(recon.body.totalVariance).toBe(-500);
+
+      const ops = await request(server)
+        .get(`/v1/kiosks/${kioskId}/operations`)
+        .query({ day: DAY })
+        .set('authorization', agent.auth)
+        .expect(200);
+      expect(ops.body[0].recordedByName).toBe('Yao Kouassi');
+    });
+  });
+
+  it('keeps agents away from cash: no counter cash, no machine loading, nearest working GABs', async () => {
+    const config = await request(server).get('/v1/config').expect(200);
+    expect(config.body).toMatchObject({
+      edition: 'agents',
+      cashPolicy: 'none',
+      selfMax: 99_999,
+      selfIdAtMachine: false,
+    });
+    const op = (
+      auth: string,
+      kioskId: string,
+      type: string,
+      operator: string,
+    ) =>
+      request(server)
+        .post(`/v1/kiosks/${kioskId}/operations`)
+        .set('authorization', auth)
+        .send({
+          clientId: randomUUID(),
+          type,
+          amount: 20_000,
+          operator,
+          occurredAt: `${DAY}T13:00:00Z`,
+          customer: { phone: '0707070707' },
+        });
+    // Adjamé: its GAB is broken. Even then the agent takes no notes, and the
+    // app lists the working GABs, nearest first.
+    const adj = await login(DEMO_USERS.agents[1]);
+    const adjId = adj.body.user.kioskIds[0] as string;
+    const refused = await op(adj.auth, adjId, 'CASH_OUT', 'MTN').expect(422);
+    expect(refused.body).toMatchObject({ code: 'NO_CASH', machineHere: false });
+    const communes = refused.body.alternatives.map(
+      (a: { commune: string }) => a.commune,
+    );
+    expect(communes[0]).toBe('Plateau');
+    expect(communes).not.toContain('Adjamé');
+    expect(refused.body.alternatives[0].km).toBeGreaterThan(0);
+    const sum = await request(server)
+      .get(`/v1/kiosks/${adjId}/summary`)
+      .set('authorization', adj.auth)
+      .expect(200);
+    expect(sum.body.machine.cashPolicy).toBe('none');
+    expect(sum.body.machine.alternatives.length).toBe(communes.length);
+    // No cash drawer at any point.
+    expect(sum.body.balances.CASH ?? 0).toBe(0);
+    // Offline records are refused too: there is no cash to record.
+    const sync = await request(server)
+      .post(`/v1/kiosks/${adjId}/sync`)
+      .set('authorization', adj.auth)
+      .send({
+        operations: [
+          {
+            clientId: randomUUID(),
+            type: 'CASH_IN',
+            amount: 5_000,
+            operator: 'WAVE',
+            occurredAt: `${DAY}T13:00:00Z`,
+            customer: { phone: '0707070707' },
+          },
+        ],
+      });
+    expect(sync.body.results[0].status).toBe('rejected');
+
+    // Plateau: the GAB works, the agent gives the customer a code instead.
+    const pla = await login(DEMO_USERS.agents[0]);
+    const plaId = pla.body.user.kioskIds[0] as string;
+    const here = await op(pla.auth, plaId, 'CASH_IN', 'ORANGE').expect(422);
+    expect(here.body).toMatchObject({ code: 'NO_CASH', machineHere: true });
+    // Agents neither load nor empty the machine: head office's carrier does.
+    const load = await op(pla.auth, plaId, 'ABM_LOAD', 'ABM').expect(422);
+    expect(load.body.code).toBe('NO_CASH');
+  });
+
+  describe('GAB-only edition (EDITION=gab): head office and machines, no agents', () => {
+    beforeAll(() => {
+      process.env.EDITION = 'gab';
+    });
+    afterAll(() => {
+      delete process.env.EDITION;
+    });
+
+    it('serves customers alone at the GAB, with the ID read by the machine above the threshold', async () => {
+      const config = await request(server).get('/v1/config').expect(200);
+      expect(config.body).toMatchObject({
+        edition: 'gab',
+        cashPolicy: 'none',
+        selfMax: 1_000_000,
+        selfMaxNoId: 99_999,
+        selfIdAtMachine: true,
+        kycIdFrom: 100_000,
+      });
+      // No agents in this edition: head office only.
+      await request(server)
+        .post('/v1/auth/login')
+        .send({ phone: DEMO_USERS.agents[0], pin: DEMO_PIN })
+        .expect(401);
+      const admin = await login(DEMO_USERS.admin.phone);
+      const sites = await request(server)
+        .get('/v1/kiosks')
+        .set('authorization', admin.auth)
+        .expect(200);
+      expect(sites.body).toHaveLength(5);
+      const site = sites.body.find(
+        (k: { code: string }) => k.code === 'GAB-PLA-01',
+      );
+      expect(site.name).toBe('GAB Plateau Cité Administrative');
+      // Agent codes do not exist here.
+      await request(server)
+        .post(`/v1/kiosks/${site.id}/machine-orders`)
+        .set('authorization', admin.auth)
+        .send({
+          clientId: randomUUID(),
+          kind: 'DEPOSIT',
+          operator: 'ORANGE',
+          amount: 20_000,
+          customer: { phone: '0707070707' },
+        })
+        .expect(422);
+      // The day so far: every customer served alone at a machine.
+      const ops = await request(server)
+        .get(`/v1/kiosks/${site.id}/operations`)
+        .query({ day: DAY })
+        .set('authorization', admin.auth)
+        .expect(200);
+      const customerOps = ops.body.filter((o: { type: string }) =>
+        ['CASH_IN', 'CASH_OUT'].includes(o.type),
+      );
+      expect(customerOps.length).toBeGreaterThan(5);
+      expect(
+        customerOps.every(
+          (o: { recordedByName: string }) =>
+            o.recordedByName === 'client en libre-service',
+        ),
+      ).toBe(true);
+
+      const wallets = app.get(WalletGateway) as SimulatedWalletGateway;
+      Object.assign(wallets, { approveMs: 0 });
+      const gw = (path: string, body: object) => {
+        const raw = JSON.stringify(body);
+        const at = new Date().toISOString();
+        const serial = DEMO_MACHINES[0].serial;
+        return request(server)
+          .post(`/v1/abm/gateway/${path}`)
+          .set('content-type', 'application/json')
+          .set('x-abm-serial', serial)
+          .set('x-abm-timestamp', at)
+          .set('x-abm-signature', signRequest(demoMachineKey(serial), at, raw))
+          .send(raw);
+      };
+      const id = { idType: 'CNI', idNumber: 'CI004512378' };
+      // 300 000 F: the machine asks for the ID card first.
+      const noId = await gw('self/start', {
+        kind: 'WITHDRAWAL',
+        operator: 'ORANGE',
+        msisdn: '0102030405',
+        amount: 300_000,
+      }).expect(422);
+      expect(noId.body.code).toBe('ID_REQUIRED');
+      const tooBig = await gw('self/start', {
+        kind: 'WITHDRAWAL',
+        operator: 'ORANGE',
+        msisdn: '0102030405',
+        amount: 1_500_000,
+        customer: id,
+      }).expect(422);
+      expect(tooBig.body).toMatchObject({
+        code: 'ABOVE_LIMIT',
+        limit: 1_000_000,
+      });
+      const wd = await gw('self/start', {
+        kind: 'WITHDRAWAL',
+        operator: 'ORANGE',
+        msisdn: '0102030405',
+        amount: 300_000,
+        customer: id,
+        payMethod: 'QR',
+      }).expect(200);
+      expect((await gw(`self/${wd.body.id}/status`, {})).body.status).toBe(
+        'AT_MACHINE',
+      );
+      await gw(`orders/${wd.body.id}/complete`, { ok: true }).expect(200);
+      const after = await request(server)
+        .get(`/v1/kiosks/${site.id}/operations`)
+        .query({ day: new Date().toISOString().slice(0, 10) })
+        .set('authorization', admin.auth);
+      const done = after.body.find(
+        (o: { amount: number; type: string }) =>
+          o.type === 'CASH_OUT' && o.amount === 300_000,
+      );
+      expect(done).toMatchObject({ kycRequired: true, viaMachine: 'ABM' });
+
+      // Deposit: without ID up to 99 000 F of notes; with the ID, more.
+      const small = await gw('self/start', {
+        kind: 'DEPOSIT',
+        operator: 'WAVE',
+        msisdn: '0102030405',
+      }).expect(200);
+      expect(small.body).toMatchObject({
+        amount: 99_000,
+        idRaisesLimitTo: 1_000_000,
+      });
+      await gw(`self/${small.body.id}/cancel`, {}).expect(200);
+      const large = await gw('self/start', {
+        kind: 'DEPOSIT',
+        operator: 'WAVE',
+        msisdn: '0102030405',
+        customer: id,
+      }).expect(200);
+      expect(large.body.amount).toBeGreaterThan(99_000);
+      expect(large.body.idRaisesLimitTo).toBeNull();
+    });
   });
 });

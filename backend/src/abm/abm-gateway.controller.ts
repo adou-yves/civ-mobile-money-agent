@@ -55,6 +55,14 @@ const selfStartSchema = z
     qr: z.string().min(4).max(500).optional(),
     amount: z.int().positive().max(10_000_000).optional(),
     payMethod: z.enum(PAY_METHODS).optional(),
+    customer: z
+      .object({
+        idType: z
+          .enum(['CNI', 'PASSPORT', 'ATTESTATION', 'CONSULAR_CARD', 'OTHER'])
+          .optional(),
+        idNumber: z.string().min(3).max(40).optional(),
+      })
+      .optional(),
   })
   .refine((d) => d.msisdn || d.qr, 'msisdn or qr required');
 const otpSchema = z.object({ otp: z.string().regex(/^\d{4,8}$/) });

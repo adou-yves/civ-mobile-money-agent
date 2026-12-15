@@ -35,8 +35,10 @@ export const DEMO_ABM = {
   color: '#6A1B9A',
   kind: 'ABM' as const,
 };
-/** Points of sale that host an ABM in the demo (index in DEMO_POINTS). */
-const ABM_POINTS = [0, 1, 3];
+/** Every point hosts an ABM: agents never handle cash, the machine does. */
+const ABM_POINTS = [0, 1, 2, 3, 4];
+/** What the cash-in-transit company loads into each machine in the morning. */
+const REPLENISH = [3_000_000, 2_000_000, 2_500_000, 2_000_000, 1_500_000];
 
 /**
  * Demo machines, one per ABM point. DEMO ONLY: their keys are derived from the
@@ -53,6 +55,12 @@ export const DEMO_MACHINES = [
   {
     point: 3,
     serial: 'GAB-COC-0001',
+    model: 'Hyosung, recycleur dépôt-retrait',
+  },
+  { point: 2, serial: 'GAB-YOP-0001', model: 'NCR, recycleur dépôt-retrait' },
+  {
+    point: 4,
+    serial: 'GAB-TRE-0001',
     model: 'Hyosung, recycleur dépôt-retrait',
   },
 ];
@@ -222,22 +230,29 @@ export class DemoSeeder implements OnApplicationBootstrap {
     });
     const kiosks: Kiosk[] = [];
     const agents: User[] = [];
+    // GAB-only edition: the sites are the machines; no agents, head office only.
+    const gabOnly = this.config.edition === 'gab';
+    const counterCash = this.config.cashPolicy !== 'none';
     for (const [i, p] of DEMO_POINTS.entries()) {
       const k = await this.store.createKiosk({
         ...p,
+        ...(gabOnly
+          ? { code: p.code.replace('ABJ-', 'GAB-'), name: `GAB ${p.name}` }
+          : {}),
         companyId: company.id,
         active: true,
       });
       kiosks.push(k);
-      agents.push(
-        await this.store.createUser({
-          ...base,
-          name: AGENT_NAMES[i],
-          phone: DEMO_USERS.agents[i],
-          role: 'AGENT',
-          kioskIds: [k.id],
-        }),
-      );
+      if (!gabOnly)
+        agents.push(
+          await this.store.createUser({
+            ...base,
+            name: AGENT_NAMES[i],
+            phone: DEMO_USERS.agents[i],
+            role: 'AGENT',
+            kioskIds: [k.id],
+          }),
+        );
     }
 
     // A deterministic day of activity so screenshots and tests are stable.
@@ -290,11 +305,14 @@ export class DemoSeeder implements OnApplicationBootstrap {
         return true;
       };
       const at = (ms: number) => new Date(opening + ms).toISOString();
-      // Points whose machine works serve customers through it; the agent keeps
-      // only a little petty cash. Adjamé's machine is broken: counter cash.
+      // Customers deposit and withdraw notes at the machine; the agent never
+      // holds cash. Adjamé's machine broke during the day: the agent sends
+      // its customers to the nearest working GAB (or, where head office allows
+      // counter cash as a fallback, serves them at the counter).
       const machineServes = DEMO_MACHINES.some(
-        (m) => m.point === i && !m.fault,
+        (m) => m.point === i && (!m.fault || !counterCash),
       );
+      const staff = gabOnly ? admin : agents[i];
       const machineSerial = DEMO_MACHINES.find((m) => m.point === i)?.serial;
       /** A deposit or withdrawal the customer completed at the machine with a code. */
       const viaMachine = async (
@@ -307,7 +325,7 @@ export class DemoSeeder implements OnApplicationBootstrap {
         const code = newOrderCode();
         // Self-service: the machine, not an agent, recorded it.
         const by =
-          channel === 'SELF'
+          channel === 'SELF' || gabOnly
             ? ({ id: `device:${machineSerial}` } as User)
             : agents[i];
         const ok = await post(
@@ -322,7 +340,7 @@ export class DemoSeeder implements OnApplicationBootstrap {
             ? `${input.operator!.slice(0, 2)}P${Math.floor(rand() * 1e10)}`
             : undefined;
         await this.abmStore.addOrder({
-          channel,
+          channel: gabOnly ? 'SELF' : channel,
           clientId: randomUUID(),
           companyId: company.id,
           kioskId: k.id,
@@ -349,14 +367,16 @@ export class DemoSeeder implements OnApplicationBootstrap {
         });
       };
       const scale = i === 4 ? 0.35 : 1; // Treichville starts the day short of float
-      await post(
-        {
-          type: 'CAPITAL_DEPOSIT',
-          amount: machineServes ? 200_000 : funding.CASH,
-          occurredAt: at(0),
-        },
-        admin,
-      );
+      // No petty cash at a point unless head office allows counter cash.
+      if (counterCash)
+        await post(
+          {
+            type: 'CAPITAL_DEPOSIT',
+            amount: machineServes ? 200_000 : funding.CASH,
+            occurredAt: at(0),
+          },
+          admin,
+        );
       const hasAbm = ABM_POINTS.includes(i);
       if (hasAbm) {
         // The cash-in-transit company loads the machine for head office.
@@ -364,7 +384,7 @@ export class DemoSeeder implements OnApplicationBootstrap {
           {
             type: 'ABM_REPLENISH',
             operator: DEMO_ABM.code,
-            amount: [3_000_000, 2_000_000, 0, 2_000_000][i],
+            amount: REPLENISH[i],
             occurredAt: at(0),
           },
           admin,
@@ -389,6 +409,8 @@ export class DemoSeeder implements OnApplicationBootstrap {
         const step = !machineServes ? 500 : type === 'CASH_OUT' ? 5_000 : 1_000;
         const amount = Math.round((2_000 + rand() * 90_000) / step) * step;
         const big = amount >= this.config.kyc.idRequiredFromXof;
+        // Self-service: below the ID threshold, or with the ID read at the machine.
+        const self = gabOnly || (!big && n % 2 === 0);
         const input = {
           type,
           operator,
@@ -409,15 +431,12 @@ export class DemoSeeder implements OnApplicationBootstrap {
         } as const;
         // Smaller amounts: often done by the customer alone at the machine.
         if (machineServes)
-          await viaMachine(
-            input,
-            'DONE',
-            !big && n % 2 === 0 ? 'SELF' : 'AGENT',
-          );
-        else await post(input, agents[i]);
+          await viaMachine(input, 'DONE', self ? 'SELF' : 'AGENT');
+        else await post(input, staff);
       }
       if (machineServes && i === 0) {
-        // The machine has just taken a customer's notes: the agent still has to send the e-money.
+        // The machine has just taken a customer's notes but the automatic
+        // transfer failed: the agent (head office in the GAB edition) sends it.
         await viaMachine(
           {
             type: 'CASH_IN',
@@ -436,10 +455,10 @@ export class DemoSeeder implements OnApplicationBootstrap {
             {
               type: 'ABM_DISPENSED',
               operator: DEMO_ABM.code,
-              amount: Math.round((2_000_000 * share) / 5_000) * 5_000,
+              amount: Math.round((REPLENISH[i] * 0.6 * share) / 5_000) * 5_000,
               occurredAt: at(((n + 1) / 4) * span),
             },
-            agents[i],
+            staff,
           );
         }
         if (i === 3) {
@@ -457,7 +476,7 @@ export class DemoSeeder implements OnApplicationBootstrap {
                 amount: extra,
                 occurredAt: at(0.9 * span),
               },
-              agents[i],
+              staff,
             );
         }
       }
